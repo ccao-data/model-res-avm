@@ -67,8 +67,17 @@ input:
   min_sale_year: "2017"
   max_sale_year: "2025"
 
-  # Number of years back to look for count_past_n_years feature
+  # Number of years back to look for count_past_n_years feature. Also the
+  # number of years before the lien date in which a sale counts as recent when
+  # calculating years_since_last_sale for the assessment data
   n_years_prior: 4
+
+  # Lower and upper bounds, in years, for the years_since_last_sale feature.
+  # Sales more recent than the minimum count as the minimum, and PINs with no
+  # sale within the maximum count as the maximum
+  years_since_last_sale:
+    min: 4
+    max: 15
 
   # Parameters used to generate townhome complex identifiers
   complex:
@@ -179,6 +188,7 @@ model:
       - "meta_township_code"
       - "meta_nbhd_code"
       - "meta_sale_count_past_n_years"
+      - "meta_sale_years_since_last_sale"
       - "char_yrblt"
       - "char_air"
       - "char_apts"

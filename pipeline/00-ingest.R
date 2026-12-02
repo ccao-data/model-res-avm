@@ -73,6 +73,36 @@ process_array_column <- function(x) {
   })
 }
 
+# Add the number of years between a date and the most recent prior sale of each
+# PIN, bounded by params$input$years_since_last_sale. `sales` is a data frame
+# of sale dates by PIN and `as_of` is the date to look back from
+add_years_since_last_sale <- function(data, sales, as_of) {
+  bounds <- params$input$years_since_last_sale
+  data %>%
+    mutate(
+      as_of_date = as_date({{ as_of }}),
+      # Only look at sales more than 30 days back. For the training data, this
+      # excludes the sale itself and any duplicate recordings of it
+      cutoff_date = as_of_date - days(30)
+    ) %>%
+    left_join(
+      sales,
+      by = join_by(meta_pin, closest(cutoff_date > last_sale_date))
+    ) %>%
+    mutate(
+      meta_sale_years_since_last_sale = pmin(
+        as.numeric(as_of_date - last_sale_date) / 365.25,
+        # A home can't go longer without a sale than it has existed, so the
+        # value is never more than the age of the home
+        as.numeric(as_of_date - make_date(char_yrblt)) / 365.25,
+        bounds$max,
+        na.rm = TRUE
+      ) %>%
+        pmax(bounds$min)
+    ) %>%
+    select(-c(as_of_date, cutoff_date, last_sale_date))
+}
+
 
 #- - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - -
 # 3. Pull Data -----------------------------------------------------------------
@@ -150,6 +180,26 @@ training_data <- dbGetQuery(
   AND NOT sale.sale_filter_deed_type
   ")
 )
+tictoc::toc()
+
+# Pull the date of every residential sale of $10K or more prior to the lien
+# date. This is used to calculate the years since each PIN's last sale. Unlike
+# the training data, it goes back as far as our sales data does (around 2000)
+# and is not filtered by deed type or sales validation outcome
+tictoc::tic("Sale history data pulled")
+sale_history <- dbGetQuery(
+  conn = AWS_ATHENA_CONN_NOCTUA, glue("
+  SELECT DISTINCT
+      sale.pin AS meta_pin,
+      DATE(sale.sale_date) AS last_sale_date
+  FROM default.vw_pin_sale sale
+  WHERE sale.sale_price >= 10000
+  AND sale.class LIKE '2%'
+  AND sale.class != '299'
+  AND sale.sale_date < DATE '{params$assessment$date}'
+  ")
+) %>%
+  mutate(last_sale_date = as_date(last_sale_date))
 tictoc::toc()
 
 # Pull all ADDCHARS/HIE data. These are Home Improvement Exemptions (HIEs)
@@ -359,6 +409,8 @@ training_data_clean <- training_data_w_hie %>%
       ),
     by = c("meta_pin", "meta_sale_document_num")
   ) %>%
+  # Get the number of years between each sale and the PIN's previous sale
+  add_years_since_last_sale(sale_history, as_of = meta_sale_date) %>%
   # Create time/date features using lubridate
   mutate(
     # Calculate interval periods and time since the start of the sales sample
@@ -380,7 +432,10 @@ training_data_clean <- training_data_w_hie %>%
   select(-any_of(c("time_interval"))) %>%
   relocate(starts_with("sv_"), .after = everything()) %>%
   relocate("year", .after = everything()) %>%
-  relocate("meta_sale_count_past_n_years", .after = meta_sale_buyer_name) %>%
+  relocate(
+    c("meta_sale_count_past_n_years", "meta_sale_years_since_last_sale"),
+    .after = meta_sale_buyer_name
+  ) %>%
   # Drop invalid sales outside the sample date range or with obvious incorrect
   # characteristic values
   filter(
@@ -548,6 +603,26 @@ assessment_data_clean <- assessment_data %>%
     by = "meta_pin",
     relationship = "many-to-many"
   ) %>%
+  # Get the number of years since each PIN's last sale. Here we look back from
+  # the lien date, unless the PIN sold in the n years before the lien date. In
+  # that case we look back from that sale instead, so that a recently sold PIN
+  # gets the value that its latest sale would have in the training data. As
+  # with the sale count above, the goal is to keep the synthetic "sale" on the
+  # lien date from being treated like a resale of a recently sold PIN
+  left_join(
+    sale_history %>%
+      summarise(recent_sale_date = max(last_sale_date), .by = "meta_pin") %>%
+      filter(
+        recent_sale_date >
+          ymd(params$assessment$date) - years(params$input$n_years_prior)
+      ),
+    by = "meta_pin"
+  ) %>%
+  add_years_since_last_sale(
+    sale_history,
+    as_of = coalesce(recent_sale_date, ymd(params$assessment$date))
+  ) %>%
+  select(-recent_sale_date) %>%
   # Create sale date features BASED ON THE ASSESSMENT DATE. The model predicts
   # the sale price of properties on the date of assessment. Not the date of an
   # actual sale
