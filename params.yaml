@@ -74,10 +74,13 @@ input:
 
   # Lower and upper bounds, in years, for the years_since_last_sale feature.
   # Sales more recent than the minimum count as the minimum, and PINs with no
-  # sale within the maximum count as the maximum
+  # sale within the maximum count as the maximum. The maximum is the number of
+  # years between the start of our sales data (2000) and the lien date, so the
+  # feature looks back as far as the data goes and PINs with no sale on record
+  # get the maximum
   years_since_last_sale:
-    min: 4
-    max: 15
+    min: 0
+    max: 26
 
   # Parameters used to generate townhome complex identifiers
   complex:
