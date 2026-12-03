@@ -69,7 +69,8 @@ input:
 
   # Number of years back to look for count_past_n_years feature. Also the
   # number of years before the lien date in which a sale counts as recent when
-  # calculating years_since_last_sale for the assessment data
+  # calculating years_since_last_sale for the assessment data. PINs with a
+  # recent sale are treated as if they sold this many years ago
   n_years_prior: 4
 
   # Lower and upper bounds, in years, for the years_since_last_sale feature.
@@ -77,10 +78,19 @@ input:
   # sale within the maximum count as the maximum. The maximum is the number of
   # years between the start of our sales data (2000) and the lien date, so the
   # feature looks back as far as the data goes and PINs with no sale on record
-  # get the maximum
+  # get the maximum.
+  #
+  # The phase-in applies to the assessment data only. For a PIN bought within
+  # this many years of the lien date, the feature moves in a straight line from
+  # the value that the purchase has in the training data to n_years_prior
   years_since_last_sale:
     min: 0
     max: 26
+    phase_in_years: 2
+
+  # A sale within this many years of the PIN's previous sale counts as a quick
+  # resale for the last_sale_was_quick_resale feature
+  quick_resale_years: 2
 
   # Parameters used to generate townhome complex identifiers
   complex:
@@ -192,6 +202,7 @@ model:
       - "meta_nbhd_code"
       - "meta_sale_count_past_n_years"
       - "meta_sale_years_since_last_sale"
+      - "meta_sale_last_sale_was_quick_resale"
       - "char_yrblt"
       - "char_air"
       - "char_apts"

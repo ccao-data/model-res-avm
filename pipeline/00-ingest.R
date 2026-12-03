@@ -73,10 +73,35 @@ process_array_column <- function(x) {
   })
 }
 
-# Add the number of years between a date and the most recent prior sale of each
-# PIN, bounded by params$input$years_since_last_sale. `sales` is a data frame
-# of sale dates by PIN and `as_of` is the date to look back from
-add_years_since_last_sale <- function(data, sales, as_of) {
+# Flag each sale of a PIN that happened within a set number of years of the
+# PIN's previous sale (params$input$quick_resale_years). These quick resales
+# are mostly homes that were bought, fixed up, and sold again. `sales` is a
+# data frame of sale dates by PIN
+flag_quick_resales <- function(sales) {
+  sales %>%
+    # Only look at sales more than 30 days back, so that a duplicate recording
+    # of the same sale does not count as the previous sale
+    mutate(cutoff_date = last_sale_date - days(30)) %>%
+    left_join(
+      sales %>% select(meta_pin, prior_sale_date = last_sale_date),
+      by = join_by(meta_pin, closest(cutoff_date > prior_sale_date))
+    ) %>%
+    mutate(
+      last_sale_quick_resale = coalesce(
+        as.numeric(last_sale_date - prior_sale_date) / 365.25 <
+          params$input$quick_resale_years,
+        FALSE
+      )
+    ) %>%
+    select(-c(cutoff_date, prior_sale_date))
+}
+
+# Add two features that describe the most recent prior sale of each PIN: the
+# number of years between a date and that sale, bounded by
+# params$input$years_since_last_sale, and whether that sale was a quick resale
+# (0 if there is no prior sale). `sales` is a data frame of sale dates by PIN,
+# as returned by flag_quick_resales(), and `as_of` is the date to look back from
+add_last_sale_features <- function(data, sales, as_of) {
   bounds <- params$input$years_since_last_sale
   data %>%
     mutate(
@@ -98,9 +123,12 @@ add_years_since_last_sale <- function(data, sales, as_of) {
         bounds$max,
         na.rm = TRUE
       ) %>%
-        pmax(bounds$min)
+        pmax(bounds$min),
+      meta_sale_last_sale_was_quick_resale = as.numeric(
+        coalesce(last_sale_quick_resale, FALSE)
+      )
     ) %>%
-    select(-c(as_of_date, cutoff_date, last_sale_date))
+    select(-c(as_of_date, cutoff_date, last_sale_date, last_sale_quick_resale))
 }
 
 
@@ -183,9 +211,10 @@ training_data <- dbGetQuery(
 tictoc::toc()
 
 # Pull the date of every residential sale of $10K or more prior to the lien
-# date. This is used to calculate the years since each PIN's last sale. Unlike
-# the training data, it goes back as far as our sales data does (around 2000)
-# and is not filtered by deed type or sales validation outcome
+# date. This is used to calculate the years since each PIN's last sale and
+# whether that sale was a quick resale. Unlike the training data, it goes back
+# as far as our sales data does (around 2000) and is not filtered by deed type
+# or sales validation outcome
 tictoc::tic("Sale history data pulled")
 sale_history <- dbGetQuery(
   conn = AWS_ATHENA_CONN_NOCTUA, glue("
@@ -199,7 +228,8 @@ sale_history <- dbGetQuery(
   AND sale.sale_date < DATE '{params$assessment$date}'
   ")
 ) %>%
-  mutate(last_sale_date = as_date(last_sale_date))
+  mutate(last_sale_date = as_date(last_sale_date)) %>%
+  flag_quick_resales()
 tictoc::toc()
 
 # Pull all ADDCHARS/HIE data. These are Home Improvement Exemptions (HIEs)
@@ -409,8 +439,9 @@ training_data_clean <- training_data_w_hie %>%
       ),
     by = c("meta_pin", "meta_sale_document_num")
   ) %>%
-  # Get the number of years between each sale and the PIN's previous sale
-  add_years_since_last_sale(sale_history, as_of = meta_sale_date) %>%
+  # Get the number of years between each sale and the PIN's previous sale, and
+  # whether that previous sale was a quick resale
+  add_last_sale_features(sale_history, as_of = meta_sale_date) %>%
   # Create time/date features using lubridate
   mutate(
     # Calculate interval periods and time since the start of the sales sample
@@ -433,7 +464,11 @@ training_data_clean <- training_data_w_hie %>%
   relocate(starts_with("sv_"), .after = everything()) %>%
   relocate("year", .after = everything()) %>%
   relocate(
-    c("meta_sale_count_past_n_years", "meta_sale_years_since_last_sale"),
+    c(
+      "meta_sale_count_past_n_years",
+      "meta_sale_years_since_last_sale",
+      "meta_sale_last_sale_was_quick_resale"
+    ),
     .after = meta_sale_buyer_name
   ) %>%
   # Drop invalid sales outside the sample date range or with obvious incorrect
@@ -603,26 +638,87 @@ assessment_data_clean <- assessment_data %>%
     by = "meta_pin",
     relationship = "many-to-many"
   ) %>%
-  # Get the number of years since each PIN's last sale. Here we look back from
-  # the lien date, unless the PIN sold in the n years before the lien date. In
-  # that case we look back from that sale instead, so that a recently sold PIN
-  # gets the value that its latest sale would have in the training data. As
-  # with the sale count above, the goal is to keep the synthetic "sale" on the
-  # lien date from being treated like a resale of a recently sold PIN
+  # Get the number of years since each PIN's last sale and whether that sale
+  # was a quick resale. Here we look back from the lien date. The quick resale
+  # indicator always describes the PIN's most recent sale. The years since last
+  # sale need more care for PINs that sold in the n years before the lien date,
+  # because a small value means something different in the training data: there
+  # it marks a PIN that sold again soon after it was bought, which is often a
+  # home that was fixed up to resell, while most recently bought PINs in the
+  # assessment data are simply still held by the buyer. So:
+  #
+  # 1. A PIN bought more than the phase-in period before the lien date (but
+  #    still within the n years) is treated as if it sold n years ago, the
+  #    most recent value for which the sale count above is zero in the
+  #    training data
+  #
+  # 2. A PIN bought within the phase-in period starts at the value that its
+  #    purchase has in the training data (the years between the purchase and
+  #    the sale before it) and moves in a straight line to n years as the
+  #    time since the purchase approaches the end of the phase-in period. This
+  #    avoids a jump in the value on the day of the purchase or at any point
+  #    after it
   left_join(
     sale_history %>%
-      summarise(recent_sale_date = max(last_sale_date), .by = "meta_pin") %>%
       filter(
-        recent_sale_date >
+        last_sale_date >
           ymd(params$assessment$date) - years(params$input$n_years_prior)
+      ) %>%
+      slice_max(last_sale_date, by = "meta_pin") %>%
+      select(
+        meta_pin,
+        recent_sale_date = last_sale_date,
+        recent_sale_quick_resale = last_sale_quick_resale
       ),
     by = "meta_pin"
   ) %>%
-  add_years_since_last_sale(
-    sale_history,
-    as_of = coalesce(recent_sale_date, ymd(params$assessment$date))
+  mutate(
+    years_since_recent_sale = as.numeric(
+      ymd(params$assessment$date) - recent_sale_date
+    ) / 365.25,
+    # Share of the phase-in period that has passed since the recent sale. It
+    # is missing for PINs with no recent sale and 1 or more for PINs that were
+    # bought before the phase-in period
+    phase_in_share = years_since_recent_sale /
+      params$input$years_since_last_sale$phase_in_years,
+    is_in_phase_in = !is.na(phase_in_share) & phase_in_share < 1
   ) %>%
-  select(-recent_sale_date) %>%
+  # For PINs in the phase-in period, look back from the purchase to get the
+  # value that the purchase has in the training data
+  add_last_sale_features(
+    sale_history,
+    as_of = if_else(
+      is_in_phase_in, recent_sale_date, ymd(params$assessment$date)
+    )
+  ) %>%
+  mutate(
+    meta_sale_years_since_last_sale = case_when(
+      is_in_phase_in ~ meta_sale_years_since_last_sale + phase_in_share *
+        (params$input$n_years_prior - meta_sale_years_since_last_sale),
+      !is.na(recent_sale_date) ~ params$input$n_years_prior,
+      TRUE ~ meta_sale_years_since_last_sale
+    ) %>%
+      # As in the training data, the value is never more than the age of the
+      # home or the maximum, and never less than the minimum
+      pmin(
+        as.numeric(ymd(params$assessment$date) - make_date(char_yrblt)) /
+          365.25,
+        params$input$years_since_last_sale$max,
+        na.rm = TRUE
+      ) %>%
+      pmax(params$input$years_since_last_sale$min),
+    # For PINs in the phase-in period, the lookup above describes the sale
+    # before the purchase, so use the purchase itself instead
+    meta_sale_last_sale_was_quick_resale = if_else(
+      is_in_phase_in,
+      as.numeric(recent_sale_quick_resale),
+      meta_sale_last_sale_was_quick_resale
+    )
+  ) %>%
+  select(-c(
+    recent_sale_date, recent_sale_quick_resale, years_since_recent_sale,
+    phase_in_share, is_in_phase_in
+  )) %>%
   # Create sale date features BASED ON THE ASSESSMENT DATE. The model predicts
   # the sale price of properties on the date of assessment. Not the date of an
   # actual sale
