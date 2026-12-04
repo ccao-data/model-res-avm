@@ -1,5 +1,6 @@
 model_fetch_run_subset <- function(
-    run_id, year, analyses_paths, append_run_id = FALSE) {
+  run_id, year, analyses_paths, append_run_id = FALSE
+) {
   s3_objs <- grep("s3://", unlist(analyses_paths$output), value = TRUE)
   bucket <- strsplit(s3_objs[1], "/")[[1]][3]
 
@@ -85,7 +86,7 @@ clean_column_values <- function(df, column_name) {
 s3_data_download <- function(dvc_md5_assessment_data) {
   # Define the S3 path for assessment data
   s3_path <- paste0(
-    "s3://ccao-data-dvc-us-east-1/files/md5/",
+    "s3://ccao-data-dvc-us-east-1/model-res-avm/files/md5/",
     substr(dvc_md5_assessment_data, 1, 2), "/",
     substr(dvc_md5_assessment_data, 3, nchar(dvc_md5_assessment_data))
   )
@@ -113,15 +114,15 @@ create_leaflet_map <- function(dataset, legend_value, legend_title, order_scheme
   leaflet(dataset) %>%
     addProviderTiles(providers$CartoDB.Positron) %>%
     addCircleMarkers(
-      lng = ~get(longitude),
-      lat = ~get(latitude),
+      lng = ~ get(longitude),
+      lat = ~ get(latitude),
       radius = 5,
-      color = ~pal(dataset[[legend_value]]), # Fill color
-      stroke = TRUE,        # Enable the outline (stroke)
-      weight = 1,           # Set the stroke thickness
-      opacity = 1,          # Stroke opacity
-      fillOpacity = 0.8,    # Marker fill opacity
-      fill = TRUE,          # Fill the marker
+      color = ~ pal(dataset[[legend_value]]), # Fill color
+      stroke = TRUE, # Enable the outline (stroke)
+      weight = 1, # Set the stroke thickness
+      opacity = 1, # Stroke opacity
+      fillOpacity = 0.8, # Marker fill opacity
+      fill = TRUE, # Fill the marker
       popup = ~ {
         shap_values <- dataset %>%
           select(starts_with("target_feature_shap_")) %>%
@@ -272,7 +273,6 @@ create_histogram <- function(data, target_feature, x_label, y_label =
       ) +
       theme_minimal()
   )
-
 
 
   return(plot)

@@ -10,12 +10,12 @@
 # Run Control ------------------------------------------------------------------
 
 # Model tag used to identify the purpose of the run. Must be one of:
-# "junk", "rejected", "test", "baseline", "candidate", or "final"
-run_type: "test"
+# "junk", "rejected", "test", "baseline", "candidate", "final", or "comps"
+run_type: "baseline"
 
 # Note included with each run. Use this to summarize what changed about the run
 # or add context
-run_note: Preparing for 2025 model with 2024 data
+run_note: Potential residential baseline with SHAP values, revert DVC path
 
 toggle:
   # Should the train stage run full cross-validation? Otherwise, the model
@@ -24,14 +24,18 @@ toggle:
 
   # Should SHAP values be calculated for this run in the interpret stage? Can be
   # desirable to save time when testing many models
-  shap_enable: true
+  shap_enable: false
 
   # Should comps be calculated for this run in the interpret stage?
-  comp_enable: true
+  comp_enable: false
 
   # Upload all modeling artifacts and results to S3 in the upload stage. Set
   # to false if you are not a CCAO employee
   upload_enable: true
+
+  # Should the feature report be run, which compares the inputs to the previous
+  # year's model inputs?
+  feature_report_enable: false
 
 
 # Data/Ingest ------------------------------------------------------------------
@@ -39,29 +43,29 @@ toggle:
 # Assessment context and dates
 assessment:
   # Year of assessment. Used to pull land rates, HIEs, and other information
-  year: "2024"
+  year: "2026"
 
   # The statutorily set "sale date" for the purpose of prediction
-  date: "2024-01-01"
+  date: "2026-01-01"
 
   # Added context for model artifacts stored in S3. Also updates the triad
   # displayed in email notifications on model completion
-  triad: "north"
+  triad: "south"
   group: "residential"
 
   # Year from which property characteristics are pulled. Usually lags the
   # assessment year by 1
-  data_year: "2023"
+  data_year: "2025"
 
   # Year used to partition data on S3. Working year in this case means
   # the year the Data Department is currently creating models for
-  working_year: "2025"
+  working_year: "2026"
 
 # Parameters used to define the input/training data
 input:
   # The min and max year of sales to use for the training data sample
-  min_sale_year: "2015"
-  max_sale_year: "2023"
+  min_sale_year: "2017"
+  max_sale_year: "2025"
 
   # Number of years back to look for count_past_n_years feature
   n_years_prior: 4
@@ -72,7 +76,6 @@ input:
     # considered in the same complex
     match_exact:
       - "meta_township_code"
-      - "meta_class"
       - "char_bsmt"
       - "char_gar1_size"
       - "char_attic_fnsh"
@@ -88,6 +91,16 @@ input:
       yrblt: 4
       dist_ft: 250
 
+  # Parameters for running the pipeline with a stratified subset of training
+  # data. Useful for faster development iterations. The subset is stratified
+  # by year, township, and class to maintain representation across categories
+  subset:
+    # Whether to use a subset of the training data instead of the full dataset
+    enable: false
+
+    # Fraction of the training data to keep (between 0 and 1)
+    fraction: 0.25
+
 
 # Cross-validation -------------------------------------------------------------
 
@@ -96,6 +109,12 @@ cv:
   # Proportion of the training data to use for training vs test, split by time.
   # 0.9 means the most recent 10% of sales are used as a test set
   split_prop: 0.9
+
+  # A stratified test set selects a random percentage of sales from those not
+  # already included in the time-split test set, grouped by township, year, and
+  # month to add to the test set. If this is set to 0, it has no impact on the
+  # pipeline.
+  stratified_prop: 0.00
 
   # Number of folds to use for cross-validation. For v-fold CV, the data will be
   # randomly split. For rolling-origin, the data will be split into V chunks by
@@ -132,13 +151,21 @@ cv:
 model:
   engine: "lightgbm"
 
-  # Objective/loss function minimized by LightGBM. See website for possible
-  # options: https://lightgbm.readthedocs.io/en/latest/Parameters.html#objective
-  objective: "rmse"
+  # Objective/loss function minimized by LightGBM. Standard LightGBM names
+  # like "rmse" / "regression" / "regression_l1" pass straight through. The
+  # special value "mse_cov" selects lightsnip's custom MSE + rho * Cov(r, y)^2
+  # objective (a soft vertical-equity penalty); when used, set
+  # `model.parameter.mse_cov_rho` below to control the penalty weight.
+  # See: https://lightgbm.readthedocs.io/en/latest/Parameters.html#objective
+  objective: "mse_cov"
+
+  # Log-transform `meta_sale_price` before fitting LightGBM; predictions are
+  # exp()-scaled back to dollars. The linear baseline always uses log(price).
+  log_sale_price: true
 
   # Parameters related to model determinism. Current settings should force
   # the same output every time if the same hyperparameters are used
-  seed: 2024
+  seed: 2026
   deterministic: true
   force_row_wise: true
 
@@ -209,7 +236,6 @@ model:
       - "prox_nearest_road_highway_dist_ft"
       - "prox_nearest_road_arterial_dist_ft"
       - "prox_nearest_road_collector_dist_ft"
-      - "prox_nearest_road_highway_daily_traffic"
       - "prox_nearest_road_arterial_daily_traffic"
       - "prox_nearest_road_collector_daily_traffic"
       - "prox_nearest_new_construction_dist_ft"
@@ -231,11 +257,6 @@ model:
       - "acs5_median_household_renter_occupied_gross_rent"
       - "acs5_percent_household_owner_occupied"
       - "other_tax_bill_rate"
-      - "other_school_district_elementary_avg_rating"
-      - "other_school_district_secondary_avg_rating"
-      - "ccao_is_active_exe_homeowner"
-      - "ccao_is_corner_lot"
-      - "ccao_n_years_exe_homeowner"
       - "time_sale_year"
       - "time_sale_day"
       - "time_sale_quarter_of_year"
@@ -305,6 +326,12 @@ model:
     # stopping training. Early stopping is deactivated when NULL
     stop_iter: 50
 
+    # Penalty weight (rho) for the lightsnip "mse_cov" custom objective.
+    # Only used when `model.objective` is set to "mse_cov"; ignored otherwise.
+    # 0 recovers plain MSE; larger values penalize Cov(residual, y) more
+    # strongly
+    mse_cov_rho: 1
+
   hyperparameter:
     # Default set of hyperparameters to use if CV is not enabled
     default:
@@ -316,26 +343,26 @@ model:
       # for setting this parameter is to discover a good fixed value using CV,
       # then manually set that value for non-CV runs (which don't use
       # early stopping by default)
-      num_iterations: 1575
-      learning_rate: 0.015
+      num_iterations: 2460
+      learning_rate: 0.012
 
       # Maximum number of bins for discretizing continuous features. Lower uses
       # less memory and speeds up training
-      max_bin: 512
+      max_bin: 326
 
       # See docs for details on each of the remaining parameters:
       # https://lightgbm.readthedocs.io/en/latest/Parameters.html
-      num_leaves: 185
-      add_to_linked_depth: 4
-      feature_fraction: 0.61
-      min_gain_to_split: 75.5
-      min_data_in_leaf: 31
-      max_cat_threshold: 165
-      min_data_per_group: 300
-      cat_smooth: 82.0
-      cat_l2: 1.00
-      lambda_l1: 0.022
-      lambda_l2: 0.152
+      num_leaves: 235
+      add_to_linked_depth: 2
+      feature_fraction: 0.31
+      min_gain_to_split: 0.045
+      min_data_in_leaf: 8
+      max_cat_threshold: 170
+      min_data_per_group: 29
+      cat_smooth: 21.7
+      cat_l2: 20.88
+      lambda_l1: 0.349
+      lambda_l2: 0.038
 
     # Range of possible hyperparameter values for tuning to explore
     range:
@@ -364,10 +391,6 @@ model:
 
 # Parameters used in the assess stage to finalize the intial model predictions
 pv:
-  # For multi-card PINs (rare), implement a heuristic that caps the potential
-  # change in value. See assess stage code for details
-  multicard_yoy_cap: 2.2
-
   # Cap the proportion of the PIN's total value dedicated to land. This is
   # necessary since sometimes the model provides low predictions relative to the
   # land rates created by Valuations
@@ -387,10 +410,10 @@ pv:
 # (post-appeal) from the last reassessment and the most recent values from the
 # prior year
 ratio_study:
-  far_year: "2021"
+  far_year: "2023"
   far_stage: "board"
   far_column: "meta_2yr_pri_board_tot"
-  near_year: "2023"
+  near_year: "2025"
   near_stage: "certified"
   near_column: "meta_certified_tot"
 
@@ -422,18 +445,24 @@ ratio_study:
 # in the interpret pipeline stage. Only used if comp_enable = true
 comp:
   # Number of comps to generate for each PIN/card
-  num_comps: 20
-
-  # Number of price bins to use when binning properties for the purpose of
-  # comparison. Corresponds to ntile of predicted FMV, e.g. 10 creates deciles
-  # of predicted values. Larger deciles = larger comparables search range
-  num_price_bins: 20
-
+  num_comps: 5
+  # Algorithm used to weight trees for the comps similarity score.
+  # Valid options:
+  #   - "unweighted": Equal weight (1/n_trees) for every tree. No
+  #     observation-level variation. Returns a vector of weights.
+  #   - "unweighted_with_error_reduction": Binary 1/0 per tree per observation
+  #     (1 if tree reduces the training sale's prediction error, 0 otherwise),
+  #     then row-normalized. Returns a matrix of weights.
+  #   - "error_reduction": Proportional error reduction for training data sale per
+  #     tree, row-normalized. Returns a matrix of weights.
+  #   - "prediction_variance": Variance of each tree's leaf values across
+  #     training observations, normalized to sum to 1. Returns a vector of weights.
+  algorithm: unweighted
 
 # Export -----------------------------------------------------------------------
 
 # Final run ID(s) chosen for export to Desk Review spreadsheets and iasWorld
 # upload
 export:
-  triad_code: "1"
-  run_id: "2024-03-17-stupefied-maya"
+  triad_code: "3"
+  run_id: "2026-02-11-recursing-rob"

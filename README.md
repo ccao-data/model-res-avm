@@ -17,6 +17,8 @@ Table of Contents
     - [`assessment-year-2022`](#assessment-year-2022)
     - [`assessment-year-2023`](#assessment-year-2023)
     - [`assessment-year-2024`](#assessment-year-2024)
+    - [`assessment-year-2025`](#assessment-year-2025)
+    - [`assessment-year-2026`](#assessment-year-2026)
 - [Ongoing Issues](#ongoing-issues)
   - [Data Quality and Integrity](#data-quality-and-integrity)
   - [Heterogeneity and Extremes](#heterogeneity-and-extremes)
@@ -39,6 +41,7 @@ Table of Contents
     - [Using Lockfiles for Local
       Development](#using-lockfiles-for-local-development)
     - [Updating Lockfiles](#updating-lockfiles)
+    - [Upgrading All Dependencies](#upgrading-all-dependencies)
   - [Troubleshooting](#troubleshooting)
 - [License](#license)
 - [Contributing](#contributing)
@@ -51,16 +54,17 @@ This repository contains code, data, and documentation for the Cook
 County Assessor’s residential reassessment model. Information about
 prior year models can be found at the following links:
 
-| Year(s)     | Triad(s) | Method                                      | Language / Framework       | Link                                                                                               |
-|-------------|----------|---------------------------------------------|----------------------------|----------------------------------------------------------------------------------------------------|
-| 2009 - 2017 | All      | Linear regression per township              | SPSS                       | [Link](https://gitlab.com/ccao-data-science---modeling/ccao_sf_cama_dev/-/tree/master/code.legacy) |
-| 2018        | City     | Linear regression per township              | N/A                        | Not available. Values provided by vendor                                                           |
-| 2019        | North    | Linear regression or GBM model per township | R (Base)                   | [Link](https://gitlab.com/ccao-data-science---modeling/ccao_sf_cama_dev)                           |
-| 2020        | South    | Linear regression or GBM model per township | R (Base)                   | [Link](https://gitlab.com/ccao-data-science---modeling/ccao_sf_cama_dev)                           |
-| 2021        | City     | County-wide LightGBM model                  | R (Tidyverse / Tidymodels) | [Link](https://github.com/ccao-data/model-res-avm/tree/2021-assessment-year)                       |
-| 2022        | North    | County-wide LightGBM model                  | R (Tidyverse / Tidymodels) | [Link](https://github.com/ccao-data/model-res-avm/tree/2022-assessment-year)                       |
-| 2023        | South    | County-wide LightGBM model                  | R (Tidyverse / Tidymodels) | [Link](https://github.com/ccao-data/model-res-avm/tree/2023-assessment-year)                       |
-| 2024        | City     | County-wide LightGBM model                  | R (Tidyverse / Tidymodels) | [Link](https://github.com/ccao-data/model-res-avm/tree/2024-assessment-year)                       |
+| Year(s) | Triad(s) | Method | Language / Framework | Link |
+|----|----|----|----|----|
+| 2009 - 2017 | All | Linear regression per township | SPSS | [Link](https://gitlab.com/ccao-data-science---modeling/ccao_sf_cama_dev/-/tree/master/code.legacy) |
+| 2018 | City | Linear regression per township | N/A | Not available. Values provided by vendor |
+| 2019 | North | Linear regression or GBM model per township | R (Base) | [Link](https://gitlab.com/ccao-data-science---modeling/ccao_sf_cama_dev) |
+| 2020 | South | Linear regression or GBM model per township | R (Base) | [Link](https://gitlab.com/ccao-data-science---modeling/ccao_sf_cama_dev) |
+| 2021 | City | County-wide LightGBM model | R (Tidyverse / Tidymodels) | [Link](https://github.com/ccao-data/model-res-avm/tree/2021-assessment-year) |
+| 2022 | North | County-wide LightGBM model | R (Tidyverse / Tidymodels) | [Link](https://github.com/ccao-data/model-res-avm/tree/2022-assessment-year) |
+| 2023 | South | County-wide LightGBM model | R (Tidyverse / Tidymodels) | [Link](https://github.com/ccao-data/model-res-avm/tree/2023-assessment-year) |
+| 2024 | City | County-wide LightGBM model | R (Tidyverse / Tidymodels) | [Link](https://github.com/ccao-data/model-res-avm/tree/2024-assessment-year) |
+| 2025 | North | County-wide LightGBM model | R (Tidyverse / Tidymodels) | [Link](https://github.com/ccao-data/model-res-avm/tree/2025-assessment-year) |
 
 # Model Overview
 
@@ -323,22 +327,22 @@ well-specified in order for a model to be accurate and useful. LightGBM
 has a large number of tunable parameters, but we tune only a small
 proportion, including:
 
-| LightGBM Parameter                                                                                 | CV Search Range | Parameter Description                                                                                        |
-|:---------------------------------------------------------------------------------------------------|:----------------|:-------------------------------------------------------------------------------------------------------------|
-| [num_iterations](https://lightgbm.readthedocs.io/en/latest/Parameters.html#num_iterations)         | 100 - 2500      | Total number of trees/iterations. Final value is dependent on CV and early stopping.                         |
-| [learning_rate](https://lightgbm.readthedocs.io/en/latest/Parameters.html#learning_rate)           | 0.001 - 0.398   | Speed of training per iteration. Higher usually means faster convergence, but possibly higher overall error. |
-| [max_bin](https://lightgbm.readthedocs.io/en/latest/Parameters.html#max_bin)                       | 50 - 512        | Maximum number of bins used to bucket continuous features                                                    |
-| [num_leaves](https://lightgbm.readthedocs.io/en/latest/Parameters.html#num_leaves)                 | 32 - 2048       | Maximum number of leaves in each tree. Main parameter to control model complexity.                           |
-| [add_to_linked_depth](https://ccao-data.github.io/lightsnip/reference/train_lightgbm.html)         | 1 - 7           | Amount to add to `max_depth` if linked to `num_leaves`. See `max_depth`.                                     |
-| [feature_fraction](https://lightgbm.readthedocs.io/en/latest/Parameters.html#feature_fraction)     | 0.3 - 0.7       | The random subset of features selected for a tree, as a percentage.                                          |
-| [min_gain_to_split](https://lightgbm.readthedocs.io/en/latest/Parameters.html#min_gain_to_split)   | 0.001 - 10000   | The minimum gain needed to create a split.                                                                   |
-| [min_data_in_leaf](https://lightgbm.readthedocs.io/en/latest/Parameters.html#min_data_in_leaf)     | 2 - 400         | The minimum data in a single tree leaf. Important to prevent over-fitting.                                   |
-| [max_cat_threshold](https://lightgbm.readthedocs.io/en/latest/Parameters.html#max_cat_threshold)   | 10 - 250        | Maximum number of split points for categorical features                                                      |
-| [min_data_per_group](https://lightgbm.readthedocs.io/en/latest/Parameters.html#min_data_per_group) | 2 - 400         | Minimum number of observations per categorical group                                                         |
-| [cat_smooth](https://lightgbm.readthedocs.io/en/latest/Parameters.html#cat_smooth)                 | 10 - 200        | Categorical smoothing. Used to reduce noise.                                                                 |
-| [cat_l2](https://lightgbm.readthedocs.io/en/latest/Parameters.html#cat_l2)                         | 0.001 - 100     | Categorical-specific L2 regularization                                                                       |
-| [lambda_l1](https://lightgbm.readthedocs.io/en/latest/Parameters.html#lambda_l1)                   | 0.001 - 100     | L1 regularization                                                                                            |
-| [lambda_l2](https://lightgbm.readthedocs.io/en/latest/Parameters.html#lambda_l2)                   | 0.001 - 100     | L2 regularization                                                                                            |
+| LightGBM Parameter | CV Search Range | Parameter Description |
+|:---|:---|:---|
+| [num_iterations](https://lightgbm.readthedocs.io/en/latest/Parameters.html#num_iterations) | 100 - 2500 | Total number of trees/iterations. Final value is dependent on CV and early stopping. |
+| [learning_rate](https://lightgbm.readthedocs.io/en/latest/Parameters.html#learning_rate) | 0.001 - 0.398 | Speed of training per iteration. Higher usually means faster convergence, but possibly higher overall error. |
+| [max_bin](https://lightgbm.readthedocs.io/en/latest/Parameters.html#max_bin) | 50 - 512 | Maximum number of bins used to bucket continuous features |
+| [num_leaves](https://lightgbm.readthedocs.io/en/latest/Parameters.html#num_leaves) | 32 - 2048 | Maximum number of leaves in each tree. Main parameter to control model complexity. |
+| [add_to_linked_depth](https://ccao-data.github.io/lightsnip/reference/train_lightgbm.html) | 1 - 7 | Amount to add to `max_depth` if linked to `num_leaves`. See `max_depth`. |
+| [feature_fraction](https://lightgbm.readthedocs.io/en/latest/Parameters.html#feature_fraction) | 0.3 - 0.7 | The random subset of features selected for a tree, as a percentage. |
+| [min_gain_to_split](https://lightgbm.readthedocs.io/en/latest/Parameters.html#min_gain_to_split) | 0.001 - 10000 | The minimum gain needed to create a split. |
+| [min_data_in_leaf](https://lightgbm.readthedocs.io/en/latest/Parameters.html#min_data_in_leaf) | 2 - 400 | The minimum data in a single tree leaf. Important to prevent over-fitting. |
+| [max_cat_threshold](https://lightgbm.readthedocs.io/en/latest/Parameters.html#max_cat_threshold) | 10 - 250 | Maximum number of split points for categorical features |
+| [min_data_per_group](https://lightgbm.readthedocs.io/en/latest/Parameters.html#min_data_per_group) | 2 - 400 | Minimum number of observations per categorical group |
+| [cat_smooth](https://lightgbm.readthedocs.io/en/latest/Parameters.html#cat_smooth) | 10 - 200 | Categorical smoothing. Used to reduce noise. |
+| [cat_l2](https://lightgbm.readthedocs.io/en/latest/Parameters.html#cat_l2) | 0.001 - 100 | Categorical-specific L2 regularization |
+| [lambda_l1](https://lightgbm.readthedocs.io/en/latest/Parameters.html#lambda_l1) | 0.001 - 100 | L1 regularization |
+| [lambda_l2](https://lightgbm.readthedocs.io/en/latest/Parameters.html#lambda_l2) | 0.001 - 100 | L2 regularization |
 
 These parameters are tuned using [Bayesian hyperparameter
 optimization](https://www.tidymodels.org/learn/work/bayes-opt/), which
@@ -367,107 +371,129 @@ rate](https://gitlab.com/ccao-data-science---modeling/models/ccao_res_avm/-/blob
 districts](https://gitlab.com/ccao-data-science---modeling/models/ccao_res_avm/-/blob/9407d1fae1986c5ce1f5434aa91d3f8cf06c8ea1/output/test_new_variables/county_school_boundaries_mean_encoded.html),
 and many others. The features in the table below are the ones that made
 the cut. They’re the right combination of easy to understand and impute,
-powerfully predictive, and well-behaved. Most of them are in use in the
-model as of 2024-04-12.
+powerfully predictive, and well-behaved.
 
-| Feature Name                                                            | Category       | Type        | Possible Values                                                      | Notes                                                                                                                                                 |
-|:------------------------------------------------------------------------|:---------------|:------------|:---------------------------------------------------------------------|:------------------------------------------------------------------------------------------------------------------------------------------------------|
-| Percent Population Age, Under 19 Years Old                              | ACS5           | numeric     |                                                                      | Percent of the people 17 years or younger                                                                                                             |
-| Percent Population Age, Over 65 Years Old                               | ACS5           | numeric     |                                                                      | Percent of the people 65 years or older                                                                                                               |
-| Median Population Age                                                   | ACS5           | numeric     |                                                                      | Median age for whole population                                                                                                                       |
-| Percent Population Mobility, In Same House 1 Year Ago                   | ACS5           | numeric     |                                                                      | Percent of people (older than 1 year) who have not moved in the past 12 months                                                                        |
-| Percent Population Mobility, Moved From Other State in Past Year        | ACS5           | numeric     |                                                                      | Percent of people (older than 1 year) who moved from another state in the past 12 months                                                              |
-| Percent Households Family, Married                                      | ACS5           | numeric     |                                                                      | Percent of households that are family, married                                                                                                        |
-| Percent Households Nonfamily, Living Alone                              | ACS5           | numeric     |                                                                      | Percent of households that are non-family, alone (single)                                                                                             |
-| Percent Population Education, High School Degree                        | ACS5           | numeric     |                                                                      | Percent of people older than 25 who attained a high school degree                                                                                     |
-| Percent Population Education, Bachelor Degree                           | ACS5           | numeric     |                                                                      | Percent of people older than 25 who attained a bachelor’s degree                                                                                      |
-| Percent Population Education, Graduate Degree                           | ACS5           | numeric     |                                                                      | Percent of people older than 25 who attained a graduate degree                                                                                        |
-| Percent Population Income, Below Poverty Level                          | ACS5           | numeric     |                                                                      | Percent of people above the poverty level in the last 12 months                                                                                       |
-| Median Income, Household in Past Year                                   | ACS5           | numeric     |                                                                      | Median income per household in the past 12 months                                                                                                     |
-| Median Income, Per Capita in Past Year                                  | ACS5           | numeric     |                                                                      | Median income per capita in the past 12 months                                                                                                        |
-| Percent Population Income, Received SNAP in Past Year                   | ACS5           | numeric     |                                                                      | Percent of households that received SNAP in the past 12 months                                                                                        |
-| Percent Population Employment, Unemployed                               | ACS5           | numeric     |                                                                      | Percent of people 16 years and older unemployed                                                                                                       |
-| Median Occupied Household, Total, Year Built                            | ACS5           | numeric     |                                                                      | Median year built for all occupied households                                                                                                         |
-| Median Occupied Household, Renter, Gross Rent                           | ACS5           | numeric     |                                                                      | Median gross rent for only renter-occupied units                                                                                                      |
-| Percent Occupied Households, Owner                                      | ACS5           | numeric     |                                                                      | Percent of households that are owner-occupied                                                                                                         |
-| Percent Occupied Households, Total, One or More Selected Conditions     | ACS5           | numeric     |                                                                      | Percent of occupied households with selected conditions                                                                                               |
-| Percent Population Mobility, Moved From Within Same County in Past Year | ACS5           | numeric     |                                                                      | Percent of people (older than 1 year) who moved in county in the past 12 months                                                                       |
-| Year Built                                                              | Characteristic | numeric     |                                                                      | Year the property was constructed                                                                                                                     |
-| Central Air Conditioning                                                | Characteristic | categorical | Central A/C, No Central A/C                                          | Indicator for central air                                                                                                                             |
-| Apartments                                                              | Characteristic | categorical | Two, Three, Four, Five, Six, None                                    | Number of apartments for class 211 and 212 properties                                                                                                 |
-| Attic Finish                                                            | Characteristic | categorical | Living Area, Partial, None                                           | Attic finish                                                                                                                                          |
-| Attic Type                                                              | Characteristic | categorical | Full, Partial, None                                                  | Attic type                                                                                                                                            |
-| Bedrooms                                                                | Characteristic | numeric     |                                                                      | Number of bedrooms in the building                                                                                                                    |
-| Building Square Feet                                                    | Characteristic | numeric     |                                                                      | Square footage of the building, as measured from the exterior                                                                                         |
-| Basement Type                                                           | Characteristic | categorical | Full, Slab, Partial, Crawl                                           | Basement type                                                                                                                                         |
-| Basement Finish                                                         | Characteristic | categorical | Formal Rec Room, Apartment, Unfinished                               | Basement finish                                                                                                                                       |
-| Exterior Wall Material                                                  | Characteristic | categorical | Frame, Masonry, Frame + Masonry, Stucco                              | Exterior wall construction                                                                                                                            |
-| Full Baths                                                              | Characteristic | numeric     |                                                                      | Number of full bathrooms                                                                                                                              |
-| Fireplaces                                                              | Characteristic | numeric     |                                                                      | Number of fireplaces                                                                                                                                  |
-| Garage 1 Attached                                                       | Characteristic | categorical | Yes, No                                                              | Indicator for garage attached                                                                                                                         |
-| Garage 1 Ext. Wall Material                                             | Characteristic | categorical | Frame, Masonry, Frame + Masonry, Stucco                              | Garage exterior wall construction                                                                                                                     |
-| Garage 1 Size                                                           | Characteristic | categorical | 1 cars, 1.5 cars, 2 cars, 2.5 cars, 3 cars, 3.5 cars, 0 cars, 4 cars | Garage size (number of cars)                                                                                                                          |
-| Half Baths                                                              | Characteristic | numeric     |                                                                      | Number of half baths                                                                                                                                  |
-| Land Square Feet                                                        | Characteristic | numeric     |                                                                      | Square footage of the land (not just the building) of the property                                                                                    |
-| Central Heating                                                         | Characteristic | categorical | Warm Air Furnace, Hot Water Steam, Electric Heater, None             | Interior heating type                                                                                                                                 |
-| Number of Commercial Units                                              | Characteristic | numeric     |                                                                      | Number of commercial units                                                                                                                            |
-| Porch                                                                   | Characteristic | categorical | None, Frame Enclosed, Masonry Enclosed                               | Porch type                                                                                                                                            |
-| Roof Material                                                           | Characteristic | categorical | Shingle + Asphalt, Tar + Gravel, Slate, Shake, Tile, Other           | Roof material / construction                                                                                                                          |
-| Rooms                                                                   | Characteristic | numeric     |                                                                      | Number of total rooms in the building (excluding baths)                                                                                               |
-| Cathedral Ceiling                                                       | Characteristic | categorical | Yes, No                                                              | Deprecated                                                                                                                                            |
-| Type of Residence                                                       | Characteristic | categorical | 1 Story, 2 Story, 3 Story +, Split Level, 1.5 Story, Missing         | Type of residence                                                                                                                                     |
-| Recent Renovation                                                       | Characteristic | logical     |                                                                      | Indicates whether or not a property was renovated within the last 3 years                                                                             |
-| Property Class                                                          | Characteristic | character   |                                                                      | Card-level property type and/or use                                                                                                                   |
-| Longitude                                                               | Location       | numeric     |                                                                      | X coordinate in degrees (global longitude)                                                                                                            |
-| Latitude                                                                | Location       | numeric     |                                                                      | Y coordinate in degrees (global latitude)                                                                                                             |
-| Census Tract GEOID                                                      | Location       | character   |                                                                      | 11-digit ACS/Census tract GEOID                                                                                                                       |
-| First Street Factor                                                     | Location       | numeric     |                                                                      | First Street flood factor The flood factor is a risk score, where 10 is the highest risk and 1 is the lowest risk                                     |
-| School Elementary District GEOID                                        | Location       | character   |                                                                      | School district (elementary) GEOID                                                                                                                    |
-| School Secondary District GEOID                                         | Location       | character   |                                                                      | School district (secondary) GEOID                                                                                                                     |
-| Municipality Name                                                       | Location       | character   |                                                                      | Taxing district name, as seen on Cook County tax bills                                                                                                |
-| CMAP Walkability Score (No Transit)                                     | Location       | numeric     |                                                                      | CMAP walkability score for a given PIN, excluding transit walkability                                                                                 |
-| CMAP Walkability Total Score                                            | Location       | numeric     |                                                                      | CMAP walkability score for a given PIN, including transit walkability                                                                                 |
-| Airport Noise DNL                                                       | Location       | numeric     |                                                                      | O’Hare and Midway noise, measured as DNL                                                                                                              |
-| Township Code                                                           | Meta           | character   |                                                                      | Cook County township code                                                                                                                             |
-| Neighborhood Code                                                       | Meta           | character   |                                                                      | Assessor neighborhood code                                                                                                                            |
-| Number of sales within previous N years of sale/lien date               | Meta           | numeric     |                                                                      | Number of sales within previous N years of sale/lien date                                                                                             |
-| Property Tax Bill Aggregate Rate                                        | Other          | numeric     |                                                                      | Tax bill rate for the taxing district containing a given PIN                                                                                          |
-| School District (Elementary) GreatSchools Rating                        | Other          | numeric     |                                                                      | Average GreatSchools rating of elementary schools within the district of a given PIN                                                                  |
-| School District (Secondary) GreatSchools Rating                         | Other          | numeric     |                                                                      | Average GreatSchools rating of secondary schools within the district of a given PIN                                                                   |
-| Corner Lot                                                              | Other          | logical     |                                                                      | Corner lot indicator                                                                                                                                  |
-| Active Homeowner Exemption                                              | Other          | logical     |                                                                      | Parcel has an active homeowner exemption                                                                                                              |
-| Number of Years Active Homeowner Exemption                              | Other          | numeric     |                                                                      | Number of years parcel has had an active homeowner exemption                                                                                          |
-| Number of PINs in Half Mile                                             | Proximity      | numeric     |                                                                      | Number of PINs within half mile                                                                                                                       |
-| Number of Bus Stops in Half Mile                                        | Proximity      | numeric     |                                                                      | Number of bus stops within half mile                                                                                                                  |
-| Number of Foreclosures Per 1000 PINs (Past 5 Years)                     | Proximity      | numeric     |                                                                      | Number of foreclosures per 1000 PINs, within half mile (past 5 years)                                                                                 |
-| Number of Schools in Half Mile                                          | Proximity      | numeric     |                                                                      | Number of schools (any kind) within half mile                                                                                                         |
-| Number of Schools with Rating in Half Mile                              | Proximity      | numeric     |                                                                      | Number of schools (any kind) within half mile                                                                                                         |
-| Average School Rating in Half Mile                                      | Proximity      | numeric     |                                                                      | Average school rating of schools within half mile                                                                                                     |
-| Nearest Bike Trail Distance (Feet)                                      | Proximity      | numeric     |                                                                      | Nearest bike trail distance (feet)                                                                                                                    |
-| Nearest Cemetery Distance (Feet)                                        | Proximity      | numeric     |                                                                      | Nearest cemetery distance (feet)                                                                                                                      |
-| Nearest CTA Route Distance (Feet)                                       | Proximity      | numeric     |                                                                      | Nearest CTA route distance (feet)                                                                                                                     |
-| Nearest CTA Stop Distance (Feet)                                        | Proximity      | numeric     |                                                                      | Nearest CTA stop distance (feet)                                                                                                                      |
-| Nearest Hospital Distance (Feet)                                        | Proximity      | numeric     |                                                                      | Nearest hospital distance (feet)                                                                                                                      |
-| Lake Michigan Distance (Feet)                                           | Proximity      | numeric     |                                                                      | Distance to Lake Michigan shoreline (feet)                                                                                                            |
-| Nearest Major Road Distance (Feet)                                      | Proximity      | numeric     |                                                                      | Nearest major road distance (feet)                                                                                                                    |
-| Nearest Metra Route Distance (Feet)                                     | Proximity      | numeric     |                                                                      | Nearest Metra route distance (feet)                                                                                                                   |
-| Nearest Metra Stop Distance (Feet)                                      | Proximity      | numeric     |                                                                      | Nearest Metra stop distance (feet)                                                                                                                    |
-| Nearest Park Distance (Feet)                                            | Proximity      | numeric     |                                                                      | Nearest park distance (feet)                                                                                                                          |
-| Nearest Railroad Distance (Feet)                                        | Proximity      | numeric     |                                                                      | Nearest railroad distance (feet)                                                                                                                      |
-| Nearest Secondary Road Distance (Feet)                                  | Proximity      | numeric     |                                                                      | Nearest secondary road distance (feet)                                                                                                                |
-| Nearest University Distance (Feet)                                      | Proximity      | numeric     |                                                                      | Nearest university distance (feet)                                                                                                                    |
-| Nearest Vacant Land Parcel Distance (Feet)                              | Proximity      | numeric     |                                                                      | Nearest vacant land (class 100) parcel distance (feet)                                                                                                |
-| Nearest Water Distance (Feet)                                           | Proximity      | numeric     |                                                                      | Nearest water distance (feet)                                                                                                                         |
-| Nearest Golf Course Distance (Feet)                                     | Proximity      | numeric     |                                                                      | Nearest golf course distance (feet)                                                                                                                   |
-| Total Airport Noise DNL                                                 | Proximity      | numeric     |                                                                      | Estimated DNL for a PIN, assuming a baseline DNL of 50 (“quiet suburban”) and adding predicted noise from O’Hare and Midway airports to that baseline |
-| Sale Year                                                               | Time           | numeric     |                                                                      | Sale year calculated as the number of years since 0 B.C.E                                                                                             |
-| Sale Day                                                                | Time           | numeric     |                                                                      | Sale day calculated as the number of days since January 1st, 1997                                                                                     |
-| Sale Quarter of Year                                                    | Time           | character   |                                                                      | Character encoding of quarter of year (Q1 - Q4)                                                                                                       |
-| Sale Month of Year                                                      | Time           | character   |                                                                      | Character encoding of month of year (Jan - Dec)                                                                                                       |
-| Sale Day of Year                                                        | Time           | numeric     |                                                                      | Numeric encoding of day of year (1 - 365)                                                                                                             |
-| Sale Day of Month                                                       | Time           | numeric     |                                                                      | Numeric encoding of day of month (1 - 31)                                                                                                             |
-| Sale Day of Week                                                        | Time           | numeric     |                                                                      | Numeric encoding of day of week (1 - 7)                                                                                                               |
-| Sale After COVID-19                                                     | Time           | logical     |                                                                      | Indicator for whether sale occurred after COVID-19 was widely publicized (around March 15, 2020)                                                      |
+| Feature Name | Variable Name | Description | Category | Type | Possible Values (Encoded) | Possible Values (Semantic) |
+|:---|:---|:---|:---|:---|:---|:---|
+| Median Population Age | acs5_median_age_total | Median age for whole population | ACS5 | numeric |  |  |
+| Median Occupied Household, Renter, Gross Rent | acs5_median_household_renter_occupied_gross_rent | Median gross rent for only renter-occupied units | ACS5 | numeric |  |  |
+| Median Occupied Household, Total, Year Built | acs5_median_household_total_occupied_year_built | Median year built for all occupied households | ACS5 | numeric |  |  |
+| Median Income, Household in Past Year | acs5_median_income_household_past_year | Median income per household in the past 12 months | ACS5 | numeric |  |  |
+| Median Income, Per Capita in Past Year | acs5_median_income_per_capita_past_year | Median income per capita in the past 12 months | ACS5 | numeric |  |  |
+| Percent Population Age, Under 19 Years Old | acs5_percent_age_children | Percent of the people 17 years or younger | ACS5 | numeric |  |  |
+| Percent Population Age, Over 65 Years Old | acs5_percent_age_senior | Percent of the people 65 years or older | ACS5 | numeric |  |  |
+| Percent Population Education, Bachelor Degree | acs5_percent_education_bachelor | Percent of people older than 25 who attained a bachelor’s degree | ACS5 | numeric |  |  |
+| Percent Population Education, Graduate Degree | acs5_percent_education_graduate | Percent of people older than 25 who attained a graduate degree | ACS5 | numeric |  |  |
+| Percent Population Education, High School Degree | acs5_percent_education_high_school | Percent of people older than 25 who attained a high school degree | ACS5 | numeric |  |  |
+| Percent Population Employment, Unemployed | acs5_percent_employment_unemployed | Percent of people 16 years and older unemployed | ACS5 | numeric |  |  |
+| Percent Households Family, Married | acs5_percent_household_family_married | Percent of households that are family, married | ACS5 | numeric |  |  |
+| Percent Households Nonfamily, Living Alone | acs5_percent_household_nonfamily_alone | Percent of households that are non-family, alone (single) | ACS5 | numeric |  |  |
+| Percent Occupied Households, Owner | acs5_percent_household_owner_occupied | Percent of households that are owner-occupied | ACS5 | numeric |  |  |
+| Percent Population Income, Below Poverty Level | acs5_percent_income_below_poverty_level | Percent of people above the poverty level in the last 12 months | ACS5 | numeric |  |  |
+| Percent Population Income, Received SNAP in Past Year | acs5_percent_income_household_received_snap_past_year | Percent of households that received SNAP in the past 12 months | ACS5 | numeric |  |  |
+| Central Air Conditioning | char_air | Indicator for central air | Characteristic | categorical | 1, 2 | Central A/C, No Central A/C |
+| Apartments | char_apts | Number of apartments for class 211 and 212 properties | Characteristic | categorical | 1, 2, 3, 4, 5, 6 | Two, Three, Four, Five, Six, None |
+| Attic Finish | char_attic_fnsh | Attic finish | Characteristic | categorical | 1, 2, 3 | Living Area, Partial, None |
+| Attic Type | char_attic_type | Attic type | Characteristic | categorical | 1, 2, 3 | Full, Partial, None |
+| Bedrooms | char_beds | Number of bedrooms in the building | Characteristic | numeric |  |  |
+| Building Square Feet | char_bldg_sf | Square footage of the building, as measured from the exterior | Characteristic | numeric |  |  |
+| Basement Type | char_bsmt | Basement type | Characteristic | categorical | 1, 2, 3, 4 | Full, Slab, Partial, Crawl |
+| Basement Finish | char_bsmt_fin | Basement finish | Characteristic | categorical | 1, 2, 3 | Formal Rec Room, Apartment, Unfinished |
+| Property Class | char_class | Card-level property type and/or use | Characteristic | character |  |  |
+| Exterior Wall Material | char_ext_wall | Exterior wall construction | Characteristic | categorical | 1, 2, 3, 4 | Frame, Masonry, Frame + Masonry, Stucco |
+| Full Baths | char_fbath | Number of full bathrooms | Characteristic | numeric |  |  |
+| Fireplaces | char_frpl | Number of fireplaces | Characteristic | numeric |  |  |
+| Garage 1 Attached | char_gar1_att | Indicator for garage attached | Characteristic | categorical | 1, 2 | Yes, No |
+| Garage 1 Ext. Wall Material | char_gar1_cnst | Garage exterior wall construction | Characteristic | categorical | 1, 2, 3, 4 | Frame, Masonry, Frame + Masonry, Stucco |
+| Garage 1 Size | char_gar1_size | Garage size (number of cars) | Characteristic | categorical | 1, 2, 3, 4, 5, 6, 7, 8 | 1 cars, 1.5 cars, 2 cars, 2.5 cars, 3 cars, 3.5 cars, 0 cars, 4 cars |
+| Half Baths | char_hbath | Number of half baths | Characteristic | numeric |  |  |
+| Central Heating | char_heat | Interior heating type | Characteristic | categorical | 1, 2, 3, 4 | Warm Air Furnace, Hot Water Steam, Electric Heater, None |
+| Land Square Feet | char_land_sf | Square footage of the land (not just the building) of the property | Characteristic | numeric |  |  |
+| Number of Commercial Units | char_ncu | Number of commercial units | Characteristic | numeric |  |  |
+| Porch | char_porch | Porch type | Characteristic | categorical | 0, 1, 2 | None, Frame Enclosed, Masonry Enclosed |
+| Recent Renovation | char_recent_renovation | Indicates whether or not a property was renovated within the last 3 years | Characteristic | logical |  |  |
+| Roof Material | char_roof_cnst | Roof material / construction | Characteristic | categorical | 1, 2, 3, 4, 5, 6 | Shingle + Asphalt, Tar + Gravel, Slate, Shake, Tile, Other |
+| Rooms | char_rooms | Number of total rooms in the building (excluding baths) | Characteristic | numeric |  |  |
+| Cathedral Ceiling | char_tp_dsgn | Deprecated | Characteristic | categorical | 1, 2 | Yes, No |
+| Type of Residence | char_type_resd | Type of residence | Characteristic | categorical | 1, 2, 3, 4, 5, 9.9 | 1 Story, 2 Story, 3 Story +, Split Level, 1.5 Story, Missing |
+| Year Built | char_yrblt | Year the property was constructed | Characteristic | numeric |  |  |
+| CMAP Walkability Score (No Transit) | loc_access_cmap_walk_nta_score | CMAP walkability score for a given PIN, excluding transit walkability | Location | numeric |  |  |
+| CMAP Walkability Total Score | loc_access_cmap_walk_total_score | CMAP walkability score for a given PIN, including transit walkability | Location | numeric |  |  |
+| Census Tract GEOID | loc_census_tract_geoid | 11-digit ACS/Census tract GEOID | Location | character |  |  |
+| First Street Factor | loc_env_flood_fs_factor | First Street flood factor The flood factor is a risk score, where 10 is the highest risk and 1 is the lowest risk | Location | numeric |  |  |
+| Latitude | loc_latitude | Y coordinate in degrees (global latitude) | Location | numeric |  |  |
+| Longitude | loc_longitude | X coordinate in degrees (global longitude) | Location | numeric |  |  |
+| School Elementary District GEOID | loc_school_elementary_district_geoid | School district (elementary) GEOID | Location | character |  |  |
+| School Secondary District GEOID | loc_school_secondary_district_geoid | School district (secondary) GEOID | Location | character |  |  |
+| Municipality Name | loc_tax_municipality_name | Taxing district name, as seen on Cook County tax bills | Location | character |  |  |
+| Neighborhood Code | meta_nbhd_code | Assessor neighborhood code | Meta | character |  |  |
+| Number of sales within previous N years of sale/lien date | meta_sale_count_past_n_years | Number of sales within previous N years of sale/lien date | Meta | numeric |  |  |
+| Township Code | meta_township_code | Cook County township code | Meta | character |  |  |
+| Property Tax Bill Aggregate Rate | other_tax_bill_rate | Tax bill rate for the taxing district containing a given PIN | Other | numeric |  |  |
+| Standard Deviation Distance From Parcel Centroid to Vertices (Feet) | shp_parcel_centroid_dist_ft_sd | Standard deviation of the distance from each major parcel vertex to the parcel centroid | Parcel Shape | numeric |  |  |
+| Standard Deviation Parcel Edge Length (Feet) | shp_parcel_edge_len_ft_sd | Standard deviation of the edge length between parcel vertices | Parcel Shape | numeric |  |  |
+| Standard Deviation Parcel Interior Angle (Degrees) | shp_parcel_interior_angle_sd | Standard deviation of the interior angles of the parcel polygon | Parcel Shape | numeric |  |  |
+| Ratio of Parcel Area to Minimum Rotated Bounding Rectangle | shp_parcel_mrr_area_ratio | Ratio of the parcel’s area to the area of its minimum rotated bounding rectangle | Parcel Shape | numeric |  |  |
+| Ratio of Parcel Minimum Rotated Bounding Rectangle Longest to Shortest Side | shp_parcel_mrr_side_ratio | Ratio of the longest to the shortest side of the parcel’s minimum rotated bounding rectangle | Parcel Shape | numeric |  |  |
+| Number of Parcel Vertices | shp_parcel_num_vertices | The number of vertices of the parcel | Parcel Shape | numeric |  |  |
+| Total Airport Noise DNL | prox_airport_dnl_total | Estimated DNL for a PIN, assuming a baseline DNL of 50 (“quiet suburban”) and adding predicted noise from O’Hare and Midway airports to that baseline | Proximity | numeric |  |  |
+| Average School Rating in Half Mile | prox_avg_school_rating_in_half_mile | Average school rating of schools within half mile | Proximity | numeric |  |  |
+| Lake Michigan Distance (Feet) | prox_lake_michigan_dist_ft | Distance to Lake Michigan shoreline (feet) | Proximity | numeric |  |  |
+| Nearest Bike Trail Distance (Feet) | prox_nearest_bike_trail_dist_ft | Nearest bike trail distance (feet) | Proximity | numeric |  |  |
+| Nearest Cemetery Distance (Feet) | prox_nearest_cemetery_dist_ft | Nearest cemetery distance (feet) | Proximity | numeric |  |  |
+| Nearest CTA Route Distance (Feet) | prox_nearest_cta_route_dist_ft | Nearest CTA route distance (feet) | Proximity | numeric |  |  |
+| Nearest CTA Stop Distance (Feet) | prox_nearest_cta_stop_dist_ft | Nearest CTA stop distance (feet) | Proximity | numeric |  |  |
+| Nearest Golf Course Distance (Feet) | prox_nearest_golf_course_dist_ft | Nearest golf course distance (feet) | Proximity | numeric |  |  |
+| Nearest Hospital Distance (Feet) | prox_nearest_hospital_dist_ft | Nearest hospital distance (feet) | Proximity | numeric |  |  |
+| Nearest Metra Route Distance (Feet) | prox_nearest_metra_route_dist_ft | Nearest Metra route distance (feet) | Proximity | numeric |  |  |
+| Nearest Metra Stop Distance (Feet) | prox_nearest_metra_stop_dist_ft | Nearest Metra stop distance (feet) | Proximity | numeric |  |  |
+| Nearest New Construction (Feet) | prox_nearest_new_construction_dist_ft | Nearest new construction distance (feet) | Proximity | numeric |  |  |
+| Nearest Park Distance (Feet) | prox_nearest_park_dist_ft | Nearest park distance (feet) | Proximity | numeric |  |  |
+| Nearest Railroad Distance (Feet) | prox_nearest_railroad_dist_ft | Nearest railroad distance (feet) | Proximity | numeric |  |  |
+| Average Daily Traffic Count on Nearest Arterial Road | prox_nearest_road_arterial_daily_traffic | Daily traffic of nearest arterial road | Proximity | numeric |  |  |
+| Nearest Arterial Road Distance (Feet) | prox_nearest_road_arterial_dist_ft | Distance to nearest arterial road | Proximity | numeric |  |  |
+| Average Daily Traffic Count on Nearest Collector Road | prox_nearest_road_collector_daily_traffic | Daily traffic of nearest collector road | Proximity | numeric |  |  |
+| Nearest Collector Road Distance (Feet) | prox_nearest_road_collector_dist_ft | Distance to nearest collector road | Proximity | numeric |  |  |
+| Nearest Highway Distance (Feet) | prox_nearest_road_highway_dist_ft | Distance to nearest highway road | Proximity | numeric |  |  |
+| Nearest Major Stadium (Feet) | prox_nearest_stadium_dist_ft | Nearest stadium distance (feet) | Proximity | numeric |  |  |
+| Nearest University Distance (Feet) | prox_nearest_university_dist_ft | Nearest university distance (feet) | Proximity | numeric |  |  |
+| Nearest Vacant Land Parcel Distance (Feet) | prox_nearest_vacant_land_dist_ft | Nearest vacant land (class 100) parcel distance (feet) | Proximity | numeric |  |  |
+| Nearest Water Distance (Feet) | prox_nearest_water_dist_ft | Nearest water distance (feet) | Proximity | numeric |  |  |
+| Number of Bus Stops in Half Mile | prox_num_bus_stop_in_half_mile | Number of bus stops within half mile | Proximity | numeric |  |  |
+| Number of Foreclosures Per 1000 PINs (Past 5 Years) | prox_num_foreclosure_per_1000_pin_past_5_years | Number of foreclosures per 1000 PINs, within half mile (past 5 years) | Proximity | numeric |  |  |
+| Number of PINs in Half Mile | prox_num_pin_in_half_mile | Number of PINs within half mile | Proximity | numeric |  |  |
+| Sale Day | time_sale_day | Sale day calculated as the number of days since January 1st, 1997 | Time | numeric |  |  |
+| Sale Day of Month | time_sale_day_of_month | Numeric encoding of day of month (1 - 31) | Time | numeric |  |  |
+| Sale Day of Week | time_sale_day_of_week | Numeric encoding of day of week (1 - 7) | Time | numeric |  |  |
+| Sale Day of Year | time_sale_day_of_year | Numeric encoding of day of year (1 - 365) | Time | numeric |  |  |
+| Sale Month of Year | time_sale_month_of_year | Character encoding of month of year (Jan - Dec) | Time | character |  |  |
+| Sale After COVID-19 | time_sale_post_covid | Indicator for whether sale occurred after COVID-19 was widely publicized (around March 15, 2020) | Time | logical |  |  |
+| Sale Quarter of Year | time_sale_quarter_of_year | Character encoding of quarter of year (Q1 - Q4) | Time | character |  |  |
+| Sale Year | time_sale_year | Sale year calculated as the number of years since 0 B.C.E | Time | numeric |  |  |
+
+We maintain a few useful resources for working with these features:
+
+- Once you’ve [pulled the input data](#getting-data), you can inner join
+  the data to the CSV version of the data dictionary
+  ([`docs/data-dict.csv`](./docs/data-dict.csv)) to filter for only the
+  features that we use in the model.
+- You can browse our [data
+  catalog](https://ccao-data.github.io/data-architecture/#!/overview) to
+  see more details about these features, in particular the [residential
+  model input
+  view](https://ccao-data.github.io/data-architecture/#!/model/model.ccao_data_athena.model.vw_card_res_input)
+  which is the source of our training data.
+- You can use the [`ccao` R package](https://ccao-data.github.io/ccao/)
+  or its [Python equivalent](https://ccao-data.github.io/ccao/python/)
+  to programmatically convert variable names to their human-readable
+  versions
+  ([`ccao::vars_rename()`](https://ccao-data.github.io/ccao/reference/vars_rename.html))
+  or convert numerically-encoded variables to human-readable values
+  ([`ccao::vars_recode()`](https://ccao-data.github.io/ccao/reference/vars_recode.html).
+  The [`ccao::vars_dict`
+  object](https://ccao-data.github.io/ccao/reference/vars_dict.html) is
+  also useful for inspecting the raw crosswalk that powers the rename
+  and recode functions.
 
 #### Data Sources
 
@@ -476,20 +502,18 @@ These features are used in the primary valuation model and thus need to
 be high-quality and error-free. A non-exhaustive list of features and
 their respective sources includes:
 
-| Feature                                           | Data Source                                                                                                                                                                                                                                                                                              |
-|---------------------------------------------------|----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------|
-| Tax rate                                          | Cook County Clerk’s Office                                                                                                                                                                                                                                                                               |
-| Airport noise                                     | Noise monitoring stations via the Chicago Department of Aviation                                                                                                                                                                                                                                         |
-| Road proximity                                    | Buffering [OpenStreetMap](https://www.openstreetmap.org/#map=10/41.8129/-87.6871) motorway, trunk, and primary roads                                                                                                                                                                                     |
-| Flood risk and direction                          | [First Street](https://firststreet.org/risk-factor/flood-factor/) flood data                                                                                                                                                                                                                             |
-| All Census features                               | [ACS 5-year estimates](https://www.census.gov/programs-surveys/acs/technical-documentation/table-and-geography-changes/2018/5-year.html) for each respective year                                                                                                                                        |
-| Elementary school district or attendance boundary | [Cook County school district boundaries](https://datacatalog.cookcountyil.gov/GIS-Maps/Historical-ccgisdata-Elementary-School-Tax-Distric/an6r-bw5a) and [CPS attendance boundaries](https://data.cityofchicago.org/Education/Chicago-Public-Schools-Elementary-School-Attendanc/7edu-z2e8)              |
-| High school district or attendance boundary       | [Cook County high school district boundaries](https://datacatalog.cookcountyil.gov/GIS-Maps/Historical-ccgisdata-High-School-Tax-Dist-2016/h3xu-azvs) and [CPS high school attendance boundaries](https://data.cityofchicago.org/Education/Chicago-Public-Schools-High-School-Attendance-Boun/y9da-bb2y) |
-| Walkability                                       | The [Chicago Metropolitan Agency for Planning’s](https://www.cmap.illinois.gov/) ON TO 2050 [Walkability Scores](https://datahub.cmap.illinois.gov/datasets/CMAPGIS::walkability-2018/about)                                                                                                             |
-| Subdivision, unincorporated areas, SSAs, etc.     | Cook County GIS                                                                                                                                                                                                                                                                                          |
-| PUMA Housing Index                                | [DePaul Institute for Housing Studies](https://www.housingstudies.org/)                                                                                                                                                                                                                                  |
-| School Ratings                                    | [GreatSchools.org](https://greatschools.org/), aggregated to the district level                                                                                                                                                                                                                          |
-| Distance to CTA, PACE, Metra                      | Each agency’s respective [GTFS feed](https://gtfs.org/), which contains the location of stops and lines                                                                                                                                                                                                  |
+| Feature | Data Source |
+|----|----|
+| Tax rate | Cook County Clerk’s Office |
+| Airport noise | Noise monitoring stations via the Chicago Department of Aviation |
+| Road proximity | Buffering [IDOT](https://apps1.dot.illinois.gov/gist2/) roads |
+| Flood risk and direction | [First Street](https://firststreet.org/risk-factor/flood-factor/) flood data |
+| All Census features | [ACS 5-year estimates](https://www.census.gov/programs-surveys/acs/technical-documentation/table-and-geography-changes/2018/5-year.html) for each respective year |
+| Elementary school district or attendance boundary | [Cook County school district boundaries](https://datacatalog.cookcountyil.gov/GIS-Maps/Historical-ccgisdata-Elementary-School-Tax-Distric/an6r-bw5a) and [CPS attendance boundaries](https://data.cityofchicago.org/Education/Chicago-Public-Schools-Elementary-School-Attendanc/7edu-z2e8) |
+| High school district or attendance boundary | [Cook County high school district boundaries](https://datacatalog.cookcountyil.gov/GIS-Maps/Historical-ccgisdata-High-School-Tax-Dist-2016/h3xu-azvs) and [CPS high school attendance boundaries](https://data.cityofchicago.org/Education/Chicago-Public-Schools-High-School-Attendance-Boun/y9da-bb2y) |
+| Walkability | The [Chicago Metropolitan Agency for Planning’s](https://www.cmap.illinois.gov/) ON TO 2050 [Walkability Scores](https://datahub.cmap.illinois.gov/datasets/CMAPGIS::walkability-2018/about) |
+| Subdivision, unincorporated areas, SSAs, etc. | Cook County GIS |
+| Distance to CTA, PACE, Metra | Each agency’s respective [GTFS feed](https://gtfs.org/), which contains the location of stops and lines |
 
 #### Features Excluded
 
@@ -499,15 +523,15 @@ when valuing my property?” Here’s a list of commonly-asked-about
 features which are *not* in the model, as well as rationale for why
 they’re excluded:
 
-| Feature                                                | Reason It’s Excluded                                                                                                                                                                                                                                           |
-|--------------------------------------------------------|----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------|
-| Property condition                                     | We track property condition, but over 98% of the properties in our data have the same condition, meaning it’s not tracked effectively and there’s not enough variation for it to be predictive of sale price.                                                  |
-| Crime                                                  | Crime is highly correlated with features that are already in the model, such as income and neighborhood, so it doesn’t add much predictive power. Additionally, it is difficult to reliably aggregate crime data from all of Cook County.                      |
-| Interior features such as kitchen quality or amenities | Our office can only access the outside of buildings; we can’t reliably observe interior property characteristics beyond what is available through building permits.                                                                                            |
-| Blighted building or eyesore in my neighborhood        | If a specific building or thing affects sale prices in your neighborhood, this will already be reflected in the model through [neighborhood fixed effects](https://en.wikipedia.org/wiki/Fixed_effects_model).                                                 |
-| Pictures of property                                   | We don’t have a way to reliably use image data in our model, but we may include such features in the future.                                                                                                                                                   |
-| Comparable properties                                  | The model will automatically find and use comparable properties when producing an estimate. However, the model *does not* explicitly use or produce a set of comparable properties.                                                                            |
-| Flood indicator                                        | Between the First Street flood risk and direction data, distance to water, and precise latitude and longitude for each parcel, the contribution of [FEMA flood hazard data](https://hazards.fema.gov/femaportal/prelimdownload/) to the model approached zero. |
+| Feature | Reason It’s Excluded |
+|----|----|
+| Property condition | We track property condition, but over 98% of the properties in our data have the same condition, meaning it’s not tracked effectively and there’s not enough variation for it to be predictive of sale price. |
+| Crime | Crime is highly correlated with features that are already in the model, such as income and neighborhood, so it doesn’t add much predictive power. Additionally, it is difficult to reliably aggregate crime data from all of Cook County. |
+| Interior features such as kitchen quality or amenities | Our office can only access the outside of buildings; we can’t reliably observe interior property characteristics beyond what is available through building permits. |
+| Blighted building or eyesore in my neighborhood | If a specific building or thing affects sale prices in your neighborhood, this will already be reflected in the model through [neighborhood fixed effects](https://en.wikipedia.org/wiki/Fixed_effects_model). |
+| Pictures of property | We don’t have a way to reliably use image data in our model, but we may include such features in the future. |
+| Comparable properties | The model will automatically find and use comparable properties when producing an estimate. However, the model *does not* explicitly use or produce a set of comparable properties. |
+| Flood indicator | Between the First Street flood risk and direction data, distance to water, and precise latitude and longitude for each parcel, the contribution of [FEMA flood hazard data](https://hazards.fema.gov/femaportal/prelimdownload/) to the model approached zero. |
 
 ### Data Used
 
@@ -538,6 +562,55 @@ properties (class 218 and 219) are considered single-family for the sake
 of modeling, but are typically valued later by hand. Other residential
 properties, such as condominiums (class 299 and 399) are valued [using a
 different model](https://github.com/ccao-data/model-condo-avm).
+
+#### Types of Sales Excluded
+
+The key objective of the model is to fairly estimate what a home could
+sell for in a fair, arm’s-length, open-market transaction. It’s
+important to train the model on high-quality sales that are
+representative of the market, and to exclude sales that are not
+representative. For example, a sale price of \$3M for an 800 square foot
+(S.F.) home, in a community where homes of this size tend to sell
+between \$200k - \$400k, is not a representative sale. (This may
+indicate a flip.) If this sale was used to train the model, then the
+model could learn that *all* 800 S.F. homes in this region are worth
+around \$3M, and should be assessed and taxed accordingly. (More
+realistically, the inclusion of this single outlier could increase the
+*average* estimated sale of 800 S.F. homes in this community by an
+undetermined amount.)
+
+We accomplish these exclusions in multiple ways:
+
+- **Excluding sales with prices that are statistical outliers.** A
+  “statistical outlier” is a sale price that is statistically higher or
+  lower than sale prices of other similar homes, such as our
+  hypothetical \$3M example above. Often, these price outliers tend to
+  indicate substantial characteristics errors. This outlier aproach was
+  developed in partnership with the [Mansueto
+  Institute](https://miurban.uchicago.edu/). See the sales validation
+  code at
+  [ccao-data/model-sales-val](https://github.com/ccao-data/model-sales-val).
+
+- **Excluding sales based on other transaction data.** In addition to
+  removing sales because they have sale prices that are statistically
+  high or low, other transaction features are useful for identifying
+  sales that should be removed from the model. They are:
+
+| Transaction feature | How transaction feature is used |
+|----|----|
+| Sale price | The model is trained only on sale prices \> \$10k. Many sale prices below this amount are, for example, deeded parking spots rather than houses. |
+| Year of sale | Only sales from the last 9 years are used to train the model. This provides a sufficient amount of transaction data for accurate training and prediction, without including price information that is extremely out-of-date. |
+| Back-to-back sales | We currently remove any back-to-back sales (sales of the same PIN within the same year) that sell for the same price in both sales (as this likely indicates something awry) - we are investigating whether or not to include back-to-back sales of differing prices, but currently include them. |
+| Number of PINs in the sale | The model is trained using only single-PIN sales. When one sale price is attributed to a sale of two PINs, it’s not clear how much each PIN’s value individually contributed to the sale price, so multi-PIN sales are excluded. |
+| Number of buildings | The model is trained using only single-building PINs. When one sale price is attributed to a sale with two buildings, it’s not clear how much each building’s value individually contributed to the sale price, so multi-building sales are excluded. |
+| Deed Type | The model is trained using Warranty Deeds, Trustee Deeds, and Other deed types. Quit Claim, Executor, and Beneficial Institution may represent non-arm’s-length transactions, and are excluded from the model training. |
+| Buyer-seller attributes | The model is trained on sales between non-corporate unrelated buyers and sellers. We exclude sales between corporate affiliates, related individuals, Bank REO (Real Estate Owned), sales involving a financial institution or government agency, and sales in lieu of foreclosure. |
+
+**Analyst review.** Finally, CCAO residential analysts can manually
+review sales and inform us of sales that we should not use to train the
+model. Currently, the only sales we exclude due to analyst review are
+sales of homes for which an analyst finds that the square footage or age
+are significantly incorrect in our data.
 
 ##### Using `training_data`
 
@@ -612,11 +685,11 @@ actually used by the model itself. They include:
   that allows slightly dissimilar characteristics.
 - [`hie_data`](#getting-data) - Home improvement exemption data used to
   evaluate whether the pipeline correctly updates card-level
-  characteristics triggered by the expiration of home improvement
-  exemptions.
+  characteristics triggered by the expiration of [home improvement
+  exemptions](https://github.com/ccao-data/wiki/blob/master/Residential/Home-Improvement-Exemptions.md).
 - [`land_site_rate_data`](#getting-data) - Fixed, PIN-level land values
   for class 210 and 295 units. Provided by the Valuations department.
-  Not always used, so may be 0 rows for certain years.
+  Not always used, so may be unavailable or 0 rows for certain years.
 - [`land_nbhd_rate_data`](#getting-data) - Fixed \$/sqft land rates by
   assessor neighborhood for residential property classes except 210
   and 295. Provided by the Valuations department.
@@ -675,22 +748,32 @@ from the `assess` stage. These adjustments are internally called
 “post-modeling,” and are responsible for correcting minor deficiencies
 in the initial predictions. Specifically, post-modeling will:
 
-1.  Aggregate values for multi-card properties to the PIN level, then
-    disaggregate them back to the card level. A check is used to ensure
-    that the PIN-level assessed value is not significantly greater than
-    the prior year’s value. This is needed because often back buildings
-    (ADUs, secondary buildings) will receive a much higher initial value
-    than they are actually worth (since they are not differentiated as
-    ADUs by the model).
+1.  Handle multi-card properties. For PINs with more than 3 cards, this
+    means summing the estimate for each card to the PIN level, then
+    disaggregating back to the card level. For PINs with 3 or fewer
+    cards, the initial prediction of the *largest* card (plus the
+    building square footage of the remaining cards) is used as the
+    PIN-level estimate. For a more detailed explanation of multi-card
+    handling, see the [multi-card wiki
+    entry](https://github.com/ccao-data/wiki/blob/master/Residential/Multi-Card%20PINs/multi_card_explainer.md).
 
-2.  Ensure that nearly identical properties are identically valued. For
+2.  Handle prorated PINs. When a single building spans multiple PINs,
+    each one technically contains only a portion of the structure. To
+    ensure fair valuation, the model’s estimates are adjusted so that
+    the building’s total value is distributed proportionally across its
+    PINs. This involves calculating an average building-only value,
+    prorating it based on each PIN’s share, and then adding back
+    PIN-specific land value. For more detail, see the [proration wiki
+    entry](https://github.com/ccao-data/wiki/blob/master/Residential/Proration/proration_explainer.md).
+
+3.  Ensure that nearly identical properties are identically valued. For
     some property classes, such as 210 and 295s, we manually adjust
     values such that all identical properties in the same complex
     receive the same predicted value. This is accomplished by replacing
     individual predicted values with the average predicted value for the
     complex.
 
-3.  Round PIN-level values (typically to the nearest \$1,000). This is
+4.  Round PIN-level values (typically to the nearest \$1,000). This is
     done to indicate that model values are *estimates*, not precise
     values.
 
@@ -832,6 +915,33 @@ the following major changes to the residential modeling codebase:
   using [renv profiles](#profiles-and-lockfiles) to increase
   replicability.
 
+### [`assessment-year-2025`](https://github.com/ccao-data/model-res-avm/tree/2025-assessment-year)
+
+- Re-worked multi-card PIN valuation (see
+  [\#328](https://github.com/ccao-data/model-res-avm/pull/328)). The new
+  method combines the building square footage of all cards into the
+  largest PIN, then uses that PIN’s prediction as the final value. This
+  leads to fewer overpredictions for the common “big house + coach
+  house” situation. Only applies to PINs with less than 4 cards.
+- Added new features: daily traffic counts, parcel geometry (vertices,
+  angles, shape), distance to stadium, distance to new construction.
+- Removed features: number of schools within 1/2 mile, school ratings
+  within 1/2 mile, homeowner exemption duration/indicator, corner lot
+  indicator, some ACS features, airport noise indicator.
+- Modified features: distance to road now uses Illinois Department of
+  Transportation street data instead of OpenStreetMap.
+- Added *lots* of additional bug fixes and minor improvements.
+
+### [`assessment-year-2026`](https://github.com/ccao-data/model-res-avm/tree/2026-assessment-year)
+
+- Changed how complex IDs are generated for class 210 and 295
+  town/rowhomes. The new method removes grouping on class since ID
+  generation already fuzzy matches on year built, the only difference
+  between the classes.
+- Greatly expanded analyst hand-review into the sales validation
+  process, augmenting the preexisting algorithmic checks. Analyst
+  decisions supercede any conflicting algorithmic outcomes now.
+
 # Ongoing Issues
 
 The CCAO faces a number of ongoing issues which make modeling difficult.
@@ -891,16 +1001,16 @@ property characteristics recorded on our website are incorrect. Please
 [contact our office](https://www.cookcountyassessor.com/contact) to file
 a property characteristic appeal.
 
-##### Non-Arms-Length Sales
+##### Non-Arms-Length/Non-Market Sales
 
 It is difficult for our office to determine whether or not any given
 property sale is
 [arms-length](https://www.investopedia.com/terms/a/armslength.asp).
-Non-arms-length sales, such as selling your home to a family member at a
-discount, can bias the model and result in larger assessment errors. We
-do our best to [remove non-arms-length sales](#representativeness), but
-it’s nearly impossible to know for certain that every transaction is
-valid.
+Non-arms-length and non-market sales, such as selling your home to a
+family member at a discount, can bias the model and result in larger
+assessment errors. We do our best to [remove such
+sales](#representativeness), but it’s nearly impossible to know for
+certain that every transaction is valid.
 
 ##### Incentives Not to Disclose Accurate Information
 
@@ -995,7 +1105,7 @@ statistical models. Worse, it can bias assessment accuracy in favor of
 recently sold properties, giving an unfair advantage to areas or
 properties with high turnover. For more information, see [Appendix E of
 the IAAO Standard on Ratio
-Studies](https://www.iaao.org/media/standards/Standard_on_Ratio_Studies.pdf).
+Studies](https://www.iaao.org/wp-content/uploads/Standard_on_Ratio_Studies.pdf).
 
 **Q: How are comparables used in the model?**
 
@@ -1055,7 +1165,7 @@ features, interactions, and non-linearities.
 **Q: How do you measure model performance?**
 
 Assessors tend to use [housing and assessment-specific
-measurements](https://www.iaao.org/media/standards/Standard_on_Ratio_Studies.pdf)
+measurements](https://www.iaao.org/wp-content/uploads/Standard_on_Ratio_Studies.pdf)
 to gauge the performance of their mass appraisal systems, including:
 
 - [COD (Coefficient of
@@ -1134,6 +1244,27 @@ For installation issues, particularly related to package installation
 and dependencies, see [Managing R
 dependencies](#managing-r-dependencies) and
 [Troubleshooting](#troubleshooting).
+
+#### Installation Using Docker
+
+You can build a Docker image to run the model using the Dockerfile in
+the root of this repo:
+
+``` bash
+docker build .
+```
+
+**Warning**: Since renv must install some packages from GitHub, Docker
+builds often run into GitHub rate limits, which can cause the build to
+fail. To get around the rate limit, mount a GitHub Personal Access Token
+as a [build secret](https://docs.docker.com/build/building/secrets/).
+For example, if you follow the common pattern of storing a token in the
+`~/.Renviron` config file, then the following command will mount that
+token into the build context:
+
+``` bash
+GITHUB_PAT=$(grep '^GITHUB_PAT=' ~/.Renviron | cut -d '=' -f2-) docker build --secret id=github_token,env=GITHUB_PAT .
+```
 
 ### Running
 
@@ -1272,21 +1403,22 @@ Uploaded Parquet files are converted into the following Athena tables:
 
 #### Athena Tables
 
-| Athena Table         | Observation Unit                   | Primary Key                                                                  | Description                                                                           |
-|:---------------------|:-----------------------------------|:-----------------------------------------------------------------------------|:--------------------------------------------------------------------------------------|
-| assessment_card      | card                               | year, run_id, township_code, meta_pin, meta_card_num                         | Assessment results at the card level AKA raw model output                             |
-| assessment_pin       | pin                                | year, run_id, township_code, meta_pin                                        | Assessment results at the PIN level AKA aggregated and cleaned                        |
-| comp                 | card                               | year, run_id, meta_pin, meta_card_num                                        | Comparables for each card (computed using leaf node assignments)                      |
-| feature_importance   | predictor                          | year, run_id, model_predictor_all_name                                       | Feature importance values (gain, cover, and frequency) for the run                    |
-| metadata             | model run                          | year, run_id                                                                 | Information about each run, including parameters, run ID, git info, etc.              |
-| parameter_final      | model run                          | year, run_id                                                                 | Chosen set of hyperparameters for each run                                            |
-| parameter_range      | parameter                          | year, run_id, parameter_name                                                 | Range of hyperparameters searched during CV tuning                                    |
-| parameter_search     | model cv fold                      | year, run_id, configuration, fold_id                                         | Tidymodels tuning output from cross-validation                                        |
-| performance          | geography \[by class\]             | year, run_id, stage, geography_type, geography_id, by_class, class           | Peformance metrics (optionally) broken out by class for different levels of geography |
-| performance_quantile | geography \[by class\] by quantile | year, run_id, stage, geography_type, geography_id, by_class, class, quantile | Performance metrics by quantile within class and geography                            |
-| shap                 | card                               | year, run_id, township_code, meta_pin, meta_card_num                         | SHAP values for each feature for each card in the assessment data                     |
-| test_card            | card                               | year, meta_pin, meta_card_num                                                | Test set predictions at the card level                                                |
-| timing               | model run                          | year, run_id                                                                 | Finalized time elapsed for each stage of the run                                      |
+| Athena Table | Observation Unit | Primary Key | Description |
+|:---|:---|:---|:---|
+| assessment_card | card | year, run_id, township_code, meta_pin, meta_card_num | Assessment results at the card level AKA raw model output |
+| assessment_pin | pin | year, run_id, township_code, meta_pin | Assessment results at the PIN level AKA aggregated and cleaned |
+| comp | card | year, run_id, meta_pin, meta_card_num | Comparables for each card (computed using leaf node assignments) |
+| feature_importance | predictor | year, run_id, model_predictor_all_name | Feature importance values (gain, cover, and frequency) for the run |
+| metadata | model run | year, run_id | Information about each run, including parameters, run ID, git info, etc. |
+| parameter_final | model run | year, run_id | Chosen set of hyperparameters for each run |
+| parameter_range | parameter | year, run_id, parameter_name | Range of hyperparameters searched during CV tuning |
+| parameter_search | model cv fold | year, run_id, configuration, fold_id | Tidymodels tuning output from cross-validation |
+| performance | geography \[by class\] | year, run_id, stage, geography_type, geography_id, by_class, class | Performance metrics (optionally) broken out by class for different levels of geography |
+| performance_quantile | geography \[by class\] by quantile | year, run_id, stage, geography_type, geography_id, by_class, class, quantile | Performance metrics by quantile within class and geography |
+| shap | card | year, run_id, township_code, meta_pin, meta_card_num | SHAP values for each feature for each card in the assessment data |
+| test_card | card | year, meta_pin, meta_card_num | Test set predictions at the card level |
+| timing | model run | year, run_id | Finalized time elapsed for each stage of the run |
+| train_card | card | year, meta_pin, meta_card_num | Training set predictions at the card level |
 
 ## Getting Data
 
@@ -1360,6 +1492,48 @@ transactions in the training set as possible.
 - [land_nbhd_rate_data.parquet](https://ccao-data-public-us-east-1.s3.amazonaws.com/models/inputs/res/2024/run_id=2024-03-17-stupefied-maya/land_nbhd_rate_data.parquet)
 - [land_site_rate_data.parquet](https://ccao-data-public-us-east-1.s3.amazonaws.com/models/inputs/res/2024/run_id=2024-03-17-stupefied-maya/land_site_rate_data.parquet)
 - [training_data.parquet](https://ccao-data-public-us-east-1.s3.amazonaws.com/models/inputs/res/2024/run_id=2024-03-17-stupefied-maya/training_data.parquet)
+
+#### 2025
+
+- [assessment_data.parquet](https://ccao-data-public-us-east-1.s3.amazonaws.com/models/inputs/res/2025/assessment_data.parquet)
+- [char_data.parquet](https://ccao-data-public-us-east-1.s3.amazonaws.com/models/inputs/res/2025/char_data.parquet)
+- [complex_id_data.parquet](https://ccao-data-public-us-east-1.s3.amazonaws.com/models/inputs/res/2025/complex_id_data.parquet)
+- [hie_data.parquet](https://ccao-data-public-us-east-1.s3.amazonaws.com/models/inputs/res/2025/hie_data.parquet)
+- [land_nbhd_rate_data.parquet](https://ccao-data-public-us-east-1.s3.amazonaws.com/models/inputs/res/2025/land_nbhd_rate_data.parquet)
+- [training_data.parquet](https://ccao-data-public-us-east-1.s3.amazonaws.com/models/inputs/res/2025/training_data.parquet)
+
+#### 2026
+
+After the initial 2026 model run the CCAO was informed by the Illinois
+Department of Revenue that some relevant home sales from 2025 were
+missing from our database. After ingesting these new sales, the model
+was re-run, so there are *two* final 2026 models.
+
+| Model Run | Relevant Townships | Number of Sales for Training |
+|----|----|----|
+| 2026-02-11-recursing-rob | Berwyn, Bremen, Cicero, Lyons, Oak Park, Palos, River Forest, Riverside, Stickney | 396,480 |
+| 2026-07-30-ecstatic-carly | Bloom, Calumet, Lemont, Orland, Proviso, Rich, Thornton, Worth | 405,195 |
+
+The two models perform almost identically, but the CCAO decided that
+even such a minor improvement was worth re-running the model.
+
+##### 2026-02-11-recursing-rob
+
+- [assessment_data.parquet](https://ccao-data-public-us-east-1.s3.amazonaws.com/models/inputs/res/2026/run_id=2026-02-11-recursing-rob/assessment_data.parquet)
+- [char_data.parquet](https://ccao-data-public-us-east-1.s3.amazonaws.com/models/inputs/res/2026/run_id=2026-02-11-recursing-rob/char_data.parquet)
+- [complex_id_data.parquet](https://ccao-data-public-us-east-1.s3.amazonaws.com/models/inputs/res/2026/run_id=2026-02-11-recursing-rob/complex_id_data.parquet)
+- [hie_data.parquet](https://ccao-data-public-us-east-1.s3.amazonaws.com/models/inputs/res/2026/run_id=2026-02-11-recursing-rob/hie_data.parquet)
+- [land_nbhd_rate_data.parquet](https://ccao-data-public-us-east-1.s3.amazonaws.com/models/inputs/res/2026/run_id=2026-02-11-recursing-rob/land_nbhd_rate_data.parquet)
+- [training_data.parquet](https://ccao-data-public-us-east-1.s3.amazonaws.com/models/inputs/res/2026/run_id=2026-02-11-recursing-rob/training_data.parquet)
+
+##### 2026-07-30-ecstatic-carly (final)
+
+- [assessment_data.parquet](https://ccao-data-public-us-east-1.s3.amazonaws.com/models/inputs/res/2026/run_id=2026-07-30-ecstatic-carly/assessment_data.parquet)
+- [char_data.parquet](https://ccao-data-public-us-east-1.s3.amazonaws.com/models/inputs/res/2026/run_id=2026-07-30-ecstatic-carly/char_data.parquet)
+- [complex_id_data.parquet](https://ccao-data-public-us-east-1.s3.amazonaws.com/models/inputs/res/2026/run_id=2026-07-30-ecstatic-carly/complex_id_data.parquet)
+- [hie_data.parquet](https://ccao-data-public-us-east-1.s3.amazonaws.com/models/inputs/res/2026/run_id=2026-07-30-ecstatic-carly/hie_data.parquet)
+- [land_nbhd_rate_data.parquet](https://ccao-data-public-us-east-1.s3.amazonaws.com/models/inputs/res/2026/run_id=2026-07-30-ecstatic-carly/land_nbhd_rate_data.parquet)
+- [training_data.parquet](https://ccao-data-public-us-east-1.s3.amazonaws.com/models/inputs/res/2026/run_id=2026-07-30-ecstatic-carly/training_data.parquet)
 
 For other data from the CCAO, please visit the [Cook County Data
 Portal](https://datacatalog.cookcountyil.gov/).
@@ -1465,8 +1639,72 @@ commands:
     dependency as necessary
 4.  Run `renv::snapshot()` to update the reporting lockfile with the
     dependencies defined in the `DESCRIPTION` file
-5.  Run `renv::activate(profile = "default")` if you would like to switch
-    back to the default renv profile
+5.  Run `renv::activate(profile = "default")` if you would like to
+    switch back to the default renv profile
+
+### Upgrading All Dependencies
+
+Every so often, we need to upgrade all of our renv dependencies at once.
+This is common when upgrading to a new R major version, which often
+introduces breaking changes with old package versions.
+
+To **update all dependencies**, perform the following steps for each
+profile (`default`, `reporting`, and `dev`):
+
+1.  Remove the existing renv library and staging folders for the profile
+    to clear out old package versions
+2.  Open an `R` shell and activate the renv profile
+    1.  To ensure complete activation, this requires closing the R shell
+        and reopening it after calling `renv::activate()`
+3.  Install packages based on the profile dependencies listed in the
+    `DESCRIPTION` file
+4.  Snapshot the packages to update the renv lockfile for the profile
+5.  Run a model to confirm that everything works with the new package
+    versions
+
+The following sections provide commands to perform steps 1-4 for each
+profile. These commands are intended to run in a terminal session.
+Commands prefixed with a dollar sign (`$`) indicate bash commands that
+should run in a bash interpreter, which is the default interpreter when
+you open a terminal session. Commands prefixed with a greater-than sign
+(`>`) indicate commands that should run in an R interpreter, which you
+open by running the command `R` in a bash interpreter.
+
+#### Default profile
+
+    $ rm -rf renv/library renv/staging
+    $ R
+    > renv::activate()
+    > q()
+    $ R
+    > renv::install()
+    > renv::snapshot()
+
+#### Reporting profile
+
+    $ rm -rf renv/profiles/reporting/renv/library renv/profiles/reporting/renv/staging
+    $ R
+    > renv::activate(profile = "reporting")
+    > q()
+    $ R
+    > renv::install()
+    > renv::snapshot()
+
+#### Dev profile
+
+    $ rm -rf renv/profiles/dev/renv/library renv/profiles/dev/renv/staging
+    $ R
+    > renv::activate(profile = "dev")
+    > q()
+    $ R
+    > renv::install()
+    > renv::snapshot()
+
+Make sure to open a new R session and re-activate the default profile
+after you’re done updating dependencies.
+
+    $ R
+    renv::activate(profile = "default")
 
 ## Troubleshooting
 

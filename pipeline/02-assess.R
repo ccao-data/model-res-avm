@@ -27,8 +27,6 @@ land_nbhd_rate <- read_parquet(
 )
 
 
-
-
 #- - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - -
 # 2. Predict Values ------------------------------------------------------------
 #- - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - -
@@ -44,6 +42,18 @@ lgbm_final_full_recipe <- readRDS(paths$output$workflow_recipe$local)
 assessment_card_data_pred <- read_parquet(paths$input$assessment$local) %>%
   as_tibble() %>%
   mutate(
+    # Multi-card PINs with 2-3 cards get a special prediction based on the
+    # combined building square footage of all cards on the PIN. See below
+    # (under assessment_card_data_mc) for more details
+    og_char_bldg_sf = char_bldg_sf,
+    char_bldg_sf = ifelse(
+      ind_pin_is_multicard & meta_pin_num_cards %in% c(2, 3),
+      sum(char_bldg_sf),
+      char_bldg_sf
+    ),
+    .by = meta_pin
+  ) %>%
+  mutate(
     pred_card_initial_fmv = predict(
       lgbm_final_full_fit,
       new_data = bake(
@@ -51,10 +61,23 @@ assessment_card_data_pred <- read_parquet(paths$input$assessment$local) %>%
         new_data = .,
         all_predictors()
       )
-    )$.pred
-  )
+    )$.pred,
+    char_bldg_sf = og_char_bldg_sf
+  ) %>%
+  select(-og_char_bldg_sf)
 
-
+# Exponentiate predictions back to raw dollar scale, preserving
+# original log scale
+if (log_transform_enable) {
+  assessment_card_data_pred <- assessment_card_data_pred %>%
+    mutate(
+      pred_card_initial_fmv_log = pred_card_initial_fmv,
+      pred_card_initial_fmv = exp(pred_card_initial_fmv)
+    )
+} else {
+  assessment_card_data_pred <- assessment_card_data_pred %>%
+    mutate(pred_card_initial_fmv_log = NA_real_)
+}
 
 
 #- - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - -
@@ -70,7 +93,7 @@ message("Fixing multicard PINs")
 assessment_card_data_mc <- assessment_card_data_pred %>%
   select(
     meta_year, meta_pin, meta_nbhd_code, meta_class, meta_card_num,
-    char_bldg_sf, char_land_sf,
+    meta_pin_num_cards, char_bldg_sf, char_land_sf,
     meta_tieback_key_pin, meta_tieback_proration_rate,
     meta_1yr_pri_board_tot, pred_card_initial_fmv
   ) %>%
@@ -85,21 +108,21 @@ assessment_card_data_mc <- assessment_card_data_pred %>%
       mean(pred_card_initial_fmv)
     )
   ) %>%
-  # Aggregate multi-cards to the PIN-level by summing the predictions
-  # of all cards. We use a heuristic here to limit the PIN-level total
-  # value, this is to prevent super-high-value back-buildings/ADUs from
-  # blowing up the PIN-level AV
+  # For single-card PINs, the card-level predicted value is the PIN value.
+  # For multi-card PINs with 2 or 3 cards, we aggregate the building square
+  # footage of all cards into a single card (the largest), predict, then use
+  # that prediction as the PIN value. For > 3 cards, we predict each card with
+  # its original square footage then sum the predictions to get the PIN value
   group_by(meta_pin) %>%
+  arrange(meta_pin, desc(char_bldg_sf), meta_card_num) %>%
   mutate(
     pred_pin_card_sum = ifelse(
-      sum(pred_card_intermediate_fmv) * meta_tieback_proration_rate <=
-        params$pv$multicard_yoy_cap * first(meta_1yr_pri_board_tot * 10) |
-        is.na(meta_1yr_pri_board_tot) |
-        n() != 2,
+      meta_pin_num_cards > 3,
       sum(pred_card_intermediate_fmv),
-      max(pred_card_intermediate_fmv)
+      first(pred_card_intermediate_fmv)
     )
   ) %>%
+  arrange(meta_pin, meta_card_num) %>%
   ungroup()
 
 
@@ -141,8 +164,6 @@ assessment_card_data_round <- assessment_card_data_cid %>%
       type = params$pv$round_type
     )
   )
-
-
 
 
 #- - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - -
@@ -189,8 +210,6 @@ assessment_pin_data_w_land <- assessment_card_data_round %>%
     # Keep the uncapped value for display in desk review
     pred_pin_uncapped_fmv_land = ceiling(char_land_sf * land_rate_per_sqft)
   )
-
-
 
 
 #- - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - -
@@ -298,8 +317,6 @@ assessment_card_data_merged <- assessment_pin_data_prorated %>%
 # 16071280240000 17223100350000 30201160060000 16071280240000 25293010470000
 
 
-
-
 #- - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - -
 # 6. Card-Level Data -----------------------------------------------------------
 #- - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - -
@@ -314,12 +331,12 @@ char_vars <- char_vars[!char_vars %in% c("char_apts", "char_recent_renovation")]
 assessment_card_data_merged %>%
   select(
     meta_year, meta_pin, meta_class, meta_card_num, meta_card_pct_total_fmv,
-    meta_complex_id, pred_card_initial_fmv, pred_card_final_fmv, char_class,
+    meta_complex_id, pred_card_initial_fmv, pred_card_initial_fmv_log,
+    pred_card_final_fmv, char_class,
     all_of(params$model$predictor$all), township_code
   ) %>%
   mutate(
     meta_complex_id = as.numeric(meta_complex_id),
-    ccao_n_years_exe_homeowner = as.integer(ccao_n_years_exe_homeowner),
     char_apts = as.character(char_apts)
   ) %>%
   ccao::vars_recode(
@@ -328,8 +345,6 @@ assessment_card_data_merged %>%
     as_factor = FALSE
   ) %>%
   write_parquet(paths$output$assessment_card$local)
-
-
 
 
 #- - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - -
@@ -369,15 +384,14 @@ sales_data_ratio_study <- sales_data %>%
 sales_data_two_most_recent <- sales_data %>%
   distinct(
     meta_pin, meta_year,
-    meta_sale_price, meta_sale_date, meta_sale_document_num,
-    sv_outlier_reason1, sv_outlier_reason2, sv_outlier_reason3
+    meta_sale_price, meta_sale_date, meta_sale_document_num, sv_is_outlier,
+    sv_outlier_reason
   ) %>%
   # Include outliers, since these data are used for desk review and
   # not for modeling
   rename(
-    meta_sale_outlier_reason1 = sv_outlier_reason1,
-    meta_sale_outlier_reason2 = sv_outlier_reason2,
-    meta_sale_outlier_reason3 = sv_outlier_reason3
+    meta_sale_is_outlier = sv_is_outlier,
+    meta_sale_outlier_reason = sv_outlier_reason
   ) %>%
   group_by(meta_pin) %>%
   slice_max(meta_sale_date, n = 2) %>%
@@ -389,9 +403,8 @@ sales_data_two_most_recent <- sales_data %>%
       meta_sale_date,
       meta_sale_price,
       meta_sale_document_num,
-      meta_sale_outlier_reason1,
-      meta_sale_outlier_reason2,
-      meta_sale_outlier_reason3
+      meta_sale_is_outlier,
+      meta_sale_outlier_reason
     ),
     names_glue = "{mr}_{gsub('meta_sale_', '', .value)}"
   ) %>%
@@ -441,9 +454,6 @@ assessment_pin_data_base <- assessment_card_data_merged %>%
       "loc_census", "loc_school_", "loc_tax_",
       "prior_", "ind_"
     )),
-
-    # Keep HIE flag
-    hie_num_expired,
 
     # Keep PIN-level predicted values and land rates
     land_rate_per_sqft,
@@ -500,6 +510,36 @@ assessment_pin_data_sale <- assessment_pin_data_base %>%
 ## 7.4. Add Flags --------------------------------------------------------------
 message("Adding Desk Review flags")
 
+# A tieback cycle is a group of prorated PINs which do not have a singular
+# tieback that they are associated with. For example PIN A has PIN B as
+# 'meta_tieback_key_pin' and PIN B has PIN A as 'meta_tieback_key_pin'.
+# Start by identifying all PINs which are prorated (have a tieback pin)
+edges <- assessment_pin_data_sale %>%
+  select(meta_pin, meta_tieback_key_pin) %>%
+  filter(!is.na(meta_tieback_key_pin))
+
+# Create an undirected graph from the edges and find connected components.
+# If a PIN is marked as a tieback for another PIN, but does not itself have
+# a tieback,`graph_from_data_frame()` will still include it in the graph,
+# even though we filtered for only PINs with tiebacks above.
+# This is intentional, because we count this situation as a tieback cycle
+comps_tbl <- {
+  g <- graph_from_data_frame(edges, directed = FALSE)
+  comps <- components(g)
+  tibble(meta_pin = names(comps$membership), comp_id = comps$membership)
+}
+
+# Flag PINs that are in tieback cycles.
+flag_proration_tieback_cycle <- comps_tbl %>%
+  left_join(edges, by = "meta_pin") %>%
+  group_by(comp_id) %>%
+  mutate(
+    flag_proration_tieback_cycle =
+      n_distinct(meta_tieback_key_pin) > 1
+  ) %>%
+  ungroup() %>%
+  select(meta_pin, flag_proration_tieback_cycle)
+
 # Flags are used to identify PINs for potential desktop review
 assessment_pin_data_final <- assessment_pin_data_sale %>%
   # Rename existing indicators to flags
@@ -512,6 +552,12 @@ assessment_pin_data_final <- assessment_pin_data_sale %>%
     FALSE
   )) %>%
   ungroup() %>%
+  # Add flag for PINs which have aforementioned tieback cycles
+  left_join(flag_proration_tieback_cycle, by = "meta_pin") %>%
+  mutate(flag_proration_tieback_cycle = coalesce(
+    flag_proration_tieback_cycle,
+    FALSE
+  )) %>%
   # Flag for capped land value
   mutate(
     flag_land_value_capped = pred_pin_final_fmv_round *
@@ -535,14 +581,10 @@ assessment_pin_data_final <- assessment_pin_data_sale %>%
   group_by(meta_township_code) %>%
   mutate(flag_prior_near_fmv_top_decile = ntile(prior_near_tot, 10) == 10) %>%
   ungroup() %>%
-  # Flags for HIEs / 288s (placeholder until 288 data is integrated)
-  rename(flag_hie_num_expired = hie_num_expired) %>%
   mutate(
-    flag_hie_num_expired = tidyr::replace_na(flag_hie_num_expired, 0),
     meta_pin_num_landlines = tidyr::replace_na(meta_pin_num_landlines, 1),
     flag_pin_is_multiland = tidyr::replace_na(flag_pin_is_multiland, FALSE)
   )
-
 
 ## 7.5. Clean/Reorder/Save -----------------------------------------------------
 message("Saving final PIN-level data")
@@ -557,7 +599,6 @@ assessment_pin_data_final %>%
   # Coerce columns to their expected Athena output type
   mutate(
     meta_complex_id = as.numeric(meta_complex_id),
-    flag_hie_num_expired = as.numeric(flag_hie_num_expired)
   ) %>%
   # Reorder columns into groups by prefix
   select(

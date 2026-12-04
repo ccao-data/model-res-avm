@@ -25,20 +25,95 @@ noctua_options(unload = TRUE)
 # Establish Athena connection
 AWS_ATHENA_CONN_NOCTUA <- dbConnect(
   noctua::athena(),
+  s3_staging_dir   = "s3://ccao-athena-results-us-east-1/",
+  region_name      = "us-east-1",
   rstudio_conn_tab = FALSE
 )
 
 
+#- - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - -
+# 2. Define Functions ----------------------------------------------------------
+#- - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - -
+
+# Ingest-specific helper functions for data cleaning, etc.
+
+# Create a dictionary of column types, as specified in ccao::vars_dict
+col_type_dict <- ccao::vars_dict %>%
+  distinct(var_name = var_name_model, var_type = var_data_type) %>%
+  drop_na(var_name)
+
+# Mini-function to ensure that columns are the correct type
+recode_column_type <- function(col, col_name, dictionary = col_type_dict) {
+  col_type <- dictionary %>%
+    filter(var_name == col_name) %>%
+    pull(var_type)
+  switch(col_type,
+    numeric = as.numeric(col),
+    character = as.character(col),
+    logical = as.logical(as.numeric(col)),
+    categorical = as.factor(col),
+    date = lubridate::as_date(col)
+  )
+}
+
+# Mini function to deal with arrays
+# Some Athena columns are stored as arrays but are converted to string on
+# ingest. In such cases, we either keep the contents of the cell (if 1 unit),
+# collapse the array into a comma-separated string (if more than 1 unit),
+# or replace with NA if the array is empty
+process_array_column <- function(x) {
+  purrr::map_chr(x, function(cell) {
+    if (length(cell) > 1) {
+      paste(cell, collapse = ", ")
+    } else if (length(cell) == 1) {
+      as.character(cell) # Convert the single element to character
+    } else {
+      NA # Handle cases where the array is empty
+    }
+  })
+}
 
 
 #- - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - -
-# 2. Pull Data -----------------------------------------------------------------
+# 3. Pull Data -----------------------------------------------------------------
 #- - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - -
 message("Pulling data from Athena")
 
 # Pull the training data, which contains actual sales + attached characteristics
 # from the residential input view. Earlier years are included to help calculate
-# lagged features
+# lagged features.
+#
+# Many of these columns come from our sales validation workflow. Some notes
+# about these columns:
+#
+# - `sv_is_outlier` combines our algorithmic sales validation flags with
+#   findings from human review to produce a final boolean outlier decision.
+#   It is never null, even when a sale has not been flagged or reviewed.
+#
+# - `sv_outlier_reason` is a verbose explanation of the decision behind
+#   `sv_is_outlier`. If a sale has not been flagged or reviewed, it will be
+#   null.
+#
+# - `sv_outlier_reason{N}`, where 1 <= N <= 3, are three columns that we query
+#   directly from the output of our algorithmic sales validation pipeline,
+#   recording the reasons why the pipeline flagged the sale as an outlier.
+#   The names of these columns are somewhat confusing given their similarity to
+#   the `sv_outlier_reason` column, but they are important for backwards
+#   compatibility. Since `sv_is_outlier` factors in findings from reviewers in
+#   addition to this algorithmic pipeline, this field may not match up
+#   intuitively with the boolean decision in `sv_is_outlier`.
+#
+# - `sv_review_json` is a JSON string storing the raw findings from sale review.
+#   Its schema is not guaranteed to have a consistent structure, so it's not
+#   useful for serious analysis or programming tasks. However, since the field
+#   is intended to act only as an archival record of the exact state of the
+#   review findings  at the point in time of a given model run, we think it is
+#   preferable for the field to have a simple-but-maintainable format instead of
+#   a sophisticated-but-complex format. (This kind of archival record is
+#   important because it is theoretically possible that a sale may get
+#   re-reviewed between model runs, in which case the review tables in our
+#   data lake would not exactly match the review data that existed at the
+#   time of a historical model run.)
 tictoc::tic("Training data pulled")
 training_data <- dbGetQuery(
   conn = AWS_ATHENA_CONN_NOCTUA, glue("
@@ -49,11 +124,16 @@ training_data <- dbGetQuery(
       sale.deed_type AS meta_sale_deed_type,
       sale.seller_name AS meta_sale_seller_name,
       sale.buyer_name AS meta_sale_buyer_name,
-      sale.sv_is_outlier,
-      sale.sv_outlier_reason1,
-      sale.sv_outlier_reason2,
-      sale.sv_outlier_reason3,
-      sale.sv_run_id,
+      sale.is_outlier AS sv_is_outlier,
+      sale.outlier_reason AS sv_outlier_reason,
+      sale.flag_outlier_reason1 AS sv_outlier_reason1,
+      sale.flag_outlier_reason2 AS sv_outlier_reason2,
+      sale.flag_outlier_reason3 AS sv_outlier_reason3,
+      sale.flag_run_id AS sv_run_id,
+      CASE
+        WHEN sale.has_review
+          THEN review_json
+      END AS sv_review_json,
       res.*
   FROM model.vw_card_res_input res
   INNER JOIN default.vw_pin_sale sale
@@ -68,7 +148,6 @@ training_data <- dbGetQuery(
   AND NOT sale.sale_filter_same_sale_within_365
   AND NOT sale.sale_filter_less_than_10k
   AND NOT sale.sale_filter_deed_type
-  AND Year(sale.sale_date) >= {params$input$min_sale_year}
   ")
 )
 tictoc::toc()
@@ -102,6 +181,21 @@ assessment_data <- dbGetQuery(
 )
 tictoc::toc()
 
+# The neighborhood codes for these pins are incorrect before 2026.
+# Unfortunately this leads to a random neighborhood from the North Tri getting
+# included in reporting and exports for a South Tri modeling year. Because this
+# is an iasWorld data issue and can't be corrected for 2025 since it's locked
+# for editing, we've decided to hard-code these corrections into the pipeline
+# for now. This code should be removed for assessment year 2027 modeling.
+assessment_data <- assessment_data %>%
+  mutate(
+    meta_nbhd_code = case_when(
+      meta_pin == "30172130150000" ~ "37061",
+      meta_pin == "15024050110000" ~ "33020",
+      TRUE ~ meta_nbhd_code
+    )
+  )
+
 # Save both years for report generation using the characteristics
 assessment_data %>%
   write_parquet(paths$input$char$local)
@@ -126,71 +220,15 @@ dbDisconnect(AWS_ATHENA_CONN_NOCTUA)
 rm(AWS_ATHENA_CONN_NOCTUA)
 
 
-
-
-#- - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - -
-# 3. Define Functions ----------------------------------------------------------
-#- - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - -
-
-# Ingest-specific helper functions for data cleaning, etc.
-
-# Create a dictionary of column types, as specified in ccao::vars_dict
-col_type_dict <- ccao::vars_dict %>%
-  distinct(var_name = var_name_model, var_type = var_data_type) %>%
-  drop_na(var_name)
-
-# Mini-function to ensure that columns are the correct type
-recode_column_type <- function(col, col_name, dictionary = col_type_dict) {
-  col_type <- dictionary %>%
-    filter(var_name == col_name) %>%
-    pull(var_type)
-  switch(col_type,
-    numeric = as.numeric(col),
-    character = as.character(col),
-    logical = as.logical(as.numeric(col)),
-    categorical = as.factor(col),
-    date = lubridate::as_date(col)
-  )
-}
-
-
-# Mini function to deal with arrays
-# Some Athena columns are stored as arrays but are converted to string on
-# ingest. In such cases, we either keep the contents of the cell (if 1 unit),
-# collapse the array into a comma-separated string (if more than 1 unit),
-# or replace with NA if the array is empty
-process_array_columns <- function(data, selector) {
-  data %>%
-    mutate(
-      across(
-        !!enquo(selector),
-        ~ sapply(.x, function(cell) {
-          if (length(cell) > 1) {
-            paste(cell, collapse = ", ")
-          } else if (length(cell) == 1) {
-            as.character(cell) # Convert the single element to character
-          } else {
-            NA # Handle cases where the array is empty
-          }
-        })
-      )
-    )
-}
-
-
-
-
 #- - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - -
 # 4. Home Improvement Exemptions -----------------------------------------------
 #- - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - -
-message("Adding HIE data to training and assessment sets")
+message("Adding HIE data to training set")
 
 # HIEs need to be combined with the training data such that the training data
 # uses the characteristics at the time of sale, rather than the un-updated
 # characteristics used for assessment. See GitHub wiki for more information:
 # https://github.com/ccao-data/wiki/blob/master/Residential/Home-Improvement-Exemptions.md # nolint
-
-## 4.1. Training Data ----------------------------------------------------------
 
 # Convert legacy data to sparse representation with 1 active row per HIE year.
 # NOTE: ONLY join to non-multicard PINs, since HIEs cannot be matched when there
@@ -233,52 +271,6 @@ training_data_w_hie <- training_data %>%
   relocate(hie_num_active, .before = meta_cdu)
 
 
-## 4.2. Assessment Data --------------------------------------------------------
-
-# For assessment data, we want to include ONLY the HIEs that expire in the
-# assessment year
-hie_data_assessment_sparse <- hie_data %>%
-  filter(hie_last_year_active == as.numeric(params$assessment$year) - 1) %>%
-  ccao::chars_sparsify(
-    pin_col = pin,
-    year_col = year,
-    town_col = qu_town,
-    upload_date_col = qu_upload_date,
-    additive_source = any_of(chars_cols$add$source),
-    replacement_source = any_of(chars_cols$replace$source)
-  ) %>%
-  mutate(
-    ind_pin_is_multicard = FALSE,
-    year = as.character(year)
-  )
-
-# Update assessment data with any expiring HIEs. Add a field for the number
-# of HIEs expired for each PIN
-assessment_data_w_hie <- assessment_data %>%
-  mutate(across(
-    all_of(ccao::chars_cols$add$target),
-    ~ recode_column_type(.x, cur_column())
-  )) %>%
-  left_join(
-    hie_data_assessment_sparse,
-    by = c("meta_pin" = "pin", "year", "ind_pin_is_multicard")
-  ) %>%
-  mutate(qu_class = ifelse(qu_class != "288", qu_class, meta_class)) %>%
-  ccao::chars_update(
-    additive_target = any_of(chars_cols$add$target),
-    replacement_target = any_of(chars_cols$replace$target)
-  ) %>%
-  select(-starts_with("qu_")) %>%
-  mutate(
-    hie_num_active = replace_na(hie_num_active, 0),
-    char_porch = recode(char_porch, "3" = "0")
-  ) %>%
-  rename(hie_num_expired = hie_num_active) %>%
-  relocate(hie_num_expired, .before = meta_cdu)
-
-
-
-
 #- - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - -
 # 5. Add Features and Clean ----------------------------------------------------
 #- - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - -
@@ -312,9 +304,8 @@ training_data_clean <- training_data_w_hie %>%
     ),
     char_ncu = ifelse(char_class == "212" & !is.na(char_ncu), char_ncu, 0)
   ) %>%
-  # Apply the helper function to process array columns
-  process_array_columns(starts_with("loc_tax_")) %>%
   mutate(
+    across(starts_with("loc_tax_"), process_array_column),
     loc_tax_municipality_name =
       replace_na(loc_tax_municipality_name, "UNINCORPORATED")
   ) %>%
@@ -325,16 +316,9 @@ training_data_clean <- training_data_w_hie %>%
     any_of(col_type_dict$var_name),
     ~ recode_column_type(.x, cur_column())
   )) %>%
-  # Only exclude explicit outliers from training. Sales with missing validation
-  # outcomes will be considered non-outliers
-  mutate(
-    sv_is_outlier = replace_na(sv_is_outlier, FALSE)
-  ) %>%
   mutate(
     # Miscellaneous column-level cleanup
     ccao_is_corner_lot = replace_na(ccao_is_corner_lot, FALSE),
-    ccao_is_active_exe_homeowner = replace_na(ccao_is_active_exe_homeowner, 0L),
-    ccao_n_years_exe_homeowner = replace_na(ccao_n_years_exe_homeowner, 0L),
     across(where(is.character), \(x) na_if(x, "")),
     across(where(bit64::is.integer64), \(x) as.numeric(x))
   ) %>%
@@ -350,7 +334,16 @@ training_data_clean <- training_data_w_hie %>%
       relationship = "many-to-many"
     ) %>%
       # as.duration(1) excludes the same sale from being identified as within
-      # 3 years of itself
+      # 3 years of itself.
+      #
+      # We actually _do_ want the model to know about the current sale when it
+      # considers this feature in the training set, because this feature is
+      # intended to help tease out otherwise-unobservable differences between
+      # sold and unsold parcels, and the fact that a training observation is a
+      # real-world sale is relevant info in that context. But including the
+      # current sale in the count would make it harder to compare this feature
+      # to the assessment set. For a detailed explanation, see the comment on
+      # the corresponding feature in the assessment set
       mutate(within_n_years = between(
         meta_sale_date.x - meta_sale_date.y,
         as.duration(1),
@@ -389,26 +382,56 @@ training_data_clean <- training_data_w_hie %>%
   relocate("year", .after = everything()) %>%
   relocate("meta_sale_count_past_n_years", .after = meta_sale_buyer_name) %>%
   # Drop invalid sales outside the sample date range or with obvious incorrect
-  # square footage values
+  # characteristic values
   filter(
     between(
       meta_sale_date,
       make_date(params$input$min_sale_year, 1, 1),
       make_date(params$input$max_sale_year, 12, 31)
     ),
-    !(char_bldg_sf < 300 & !ind_pin_is_multicard),
-    !(char_land_sf < 300 & !ind_pin_is_multicard)
+    between(char_bldg_sf, 0, 60000),
+    between(char_beds, 0, 40),
+    between(char_rooms, 0, 50),
+    between(char_fbath, 0, 15),
+    between(char_hbath, 0, 10),
+  ) %>%
+  mutate(
+    # Recode unexpectedly low values to NA
+    char_bldg_sf = replace(char_bldg_sf, which(char_bldg_sf < 300), NA),
+    char_land_sf = replace(char_land_sf, which(char_land_sf < 300), NA),
+    across(
+      c(char_beds, char_rooms, char_fbath),
+      \(x) replace(x, which(x == 0), NA)
+    )
   ) %>%
   as_tibble() %>%
   write_parquet(paths$input$training$local)
 
+# Reproducible via the model seed and the subset fraction params tracked by DVC
+if (params$input$subset$enable) {
+  set.seed(params$model$seed)
+
+  message(
+    "Creating stratified training data subset ",
+    "(fraction: ", params$input$subset$fraction, ")"
+  )
+
+  training_data_clean %>%
+    group_by(time_sale_year, meta_township_code, meta_class) %>%
+    group_modify(~ {
+      n_sample <- max(1L, ceiling(nrow(.x) * params$input$subset$fraction))
+      slice_sample(.x, n = n_sample)
+    }) %>%
+    ungroup() %>%
+    write_parquet(paths$input$training$local)
+}
 
 ## 5.2. Assessment Data --------------------------------------------------------
 
 # Clean the assessment data. This is the target data that the trained model is
 # used on. The cleaning steps are the same as above, with the exception of the
 # time variables and identifying complexes
-assessment_data_clean <- assessment_data_w_hie %>%
+assessment_data_clean <- assessment_data %>%
   ccao::vars_recode(cols = starts_with("char_"), code_type = "code") %>%
   ccao::vars_recode(
     cols = all_of("char_apts"),
@@ -416,8 +439,8 @@ assessment_data_clean <- assessment_data_w_hie %>%
     as_factor = FALSE
   ) %>%
   # Apply the helper function to process array columns
-  process_array_columns(starts_with("loc_tax_")) %>%
   mutate(
+    across(starts_with("loc_tax_"), process_array_column),
     loc_tax_municipality_name =
       replace_na(loc_tax_municipality_name, "UNINCORPORATED")
   ) %>%
@@ -440,8 +463,6 @@ assessment_data_clean <- assessment_data_w_hie %>%
   # Same feature cleanup as the training data
   mutate(
     ccao_is_corner_lot = replace_na(ccao_is_corner_lot, FALSE),
-    ccao_is_active_exe_homeowner = replace_na(ccao_is_active_exe_homeowner, 0L),
-    ccao_n_years_exe_homeowner = replace_na(ccao_n_years_exe_homeowner, 0L),
     across(where(is.character), \(x) na_if(x, "")),
     across(where(bit64::is.integer64), \(x) as.numeric(x))
   ) %>%
@@ -467,12 +488,58 @@ assessment_data_clean <- assessment_data_w_hie %>%
       # Distinct is necessary because of multicard sales
       distinct() %>%
       summarise(
-        # Subtract 1 from the count of prior sales. The reasoning here is
-        # difficult, but basically: in the training data, this feature only has
-        # a count > 0 conditional on multiple sales. In the assessment data, if
-        # we count the lien date as a sale, the "multiple sales" conditional
-        # isn't technically true. Therefore, we subtract 1 from the count to
-        # make the feature consistent between the training and assessment data
+        # Subtract 1 from the count of prior sales, so that it is comparable to
+        # the version of this feature implemented on the training set. The
+        # reasoning behind this choice is complicated, so read on for a
+        # detailed explanation.
+        #
+        # The goal of this feature is to help capture the likely but
+        # unobservable quality differences between parcels that have recently
+        # sold more than once (possible flips) and parcels that have not. We
+        # construct it as a count of recent sales rather than a binary indicator
+        # because we think the number of recent sales correlates with
+        # unobservable quality differences.
+        #
+        # When we construct this feature in the training data, we want to
+        # include the current sale in the count of recent sales, because it adds
+        # valuable information: If, say, the parcel sold a year ago, and it is
+        # selling again today, then today's sale is likely to represent a flip,
+        # and we want the model to know there have been two recent sales when it
+        # learns from today's sale price. When we construct the feature in the
+        # assessment set, however, we _don't_ want to include the current "sale"
+        # in the count because it is purely synthetic, used solely for
+        # assessment and not corresponding to a real event in the world. As
+        # a result, the assessment count must be one less than the training
+        # count for an observation with otherwise identical sale history.
+        #
+        # There's a problem that complicates the idea of including the current
+        # observation in the count of recent sales for the training data,
+        # however: If we do that, there will be no training observations with
+        # zero recent sales, which is the most common value in the assessment
+        # set. In other words, the training data can never give us any info
+        # about parcels that have no recent sales. So when we construct this
+        # feature for the assessment set, we group together parcels with
+        # no recent sales and parcels with one recent sale to reflect
+        # the fact that the model can't distinguish between them.
+        #
+        # Given our goal of including the current sale in the training count
+        # while grouping together parcels with 0 and 1 recent sale in the
+        # assessment count, we can choose between two approaches:
+        #
+        # 1. Include the current observation in the training count, exclude it
+        #    from the assessment count, and coalesce 0 to 1 in the assessment
+        #    count
+        #
+        # 2. Exclude the current observation from both the training and
+        #    assessment counts, decrement assessment counts by 1 to exclude the
+        #    synthetic "sale" on the lien date, and coalesce -1 to 0 in the
+        #    assessment count
+        #
+        # These approaches are equivalent in terms of the information they
+        # provide the model; in essence, they correspond to a choice between
+        # using 0 or 1 as the index for the count. We use approach 2, i.e. a
+        # count index of 0, for no principled reason other than that it's the
+        # way we have always done it.
         meta_sale_count_past_n_years = as.numeric(
           pmax(sum(within_n_years, na.rm = TRUE) - 1, 0)
         ),
@@ -502,7 +569,7 @@ assessment_data_clean <- assessment_data_w_hie %>%
   select(-any_of(c("time_interval"))) %>%
   relocate(starts_with("sv_"), .after = everything()) %>%
   relocate("year", .after = everything()) %>%
-  relocate(starts_with("meta_sale_"), .after = hie_num_expired) %>%
+  relocate(starts_with("meta_sale_"), .before = meta_cdu) %>%
   as_tibble() %>%
   write_parquet(paths$input$assessment$local)
 
@@ -524,7 +591,7 @@ complex_id_temp <- assessment_data_clean %>%
   filter(meta_class %in% c("210", "295")) %>%
   # Self-join with attributes that must be exactly matching
   select(
-    meta_pin, meta_card_num, meta_township_code, meta_class,
+    meta_pin, meta_card_num, meta_township_code,
     all_of(params$input$complex$match_exact),
     any_of(paste0("char_", names(params$input$complex$match_fuzzy))),
     loc_x_3435, loc_y_3435
@@ -569,7 +636,7 @@ complex_id_temp <- assessment_data_clean %>%
 # a sequential integer
 complex_id_data <- assessment_data_clean %>%
   filter(meta_class %in% c("210", "295")) %>%
-  distinct(meta_pin, meta_township_code, meta_class) %>%
+  distinct(meta_pin, meta_township_code) %>%
   left_join(complex_id_temp, by = "meta_pin") %>%
   arrange(meta_complex_id) %>%
   mutate(meta_complex_id = ifelse(

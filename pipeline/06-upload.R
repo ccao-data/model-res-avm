@@ -16,8 +16,6 @@ metadata <- read_parquet(paths$output$metadata$local)
 run_id <- metadata$run_id
 
 
-
-
 #- - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - -
 # 2. Upload --------------------------------------------------------------------
 #- - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - -
@@ -36,14 +34,14 @@ if (upload_enable) {
 
   # Upload lightgbm fit
   aws.s3::put_object(
-    paths$output$workflow_fit$local,
-    paths$output$workflow_fit$s3
+    file = paths$output$workflow_fit$local,
+    object = paths$output$workflow_fit$s3
   )
 
   # Upload Tidymodels recipe
   aws.s3::put_object(
-    paths$output$workflow_recipe$local,
-    paths$output$workflow_recipe$s3
+    file = paths$output$workflow_recipe$local,
+    object = paths$output$workflow_recipe$s3
   )
 
   # Upload finalized run parameters
@@ -69,6 +67,12 @@ if (upload_enable) {
     relocate(run_id) %>%
     write_parquet(paths$output$test_card$s3)
 
+  # Upload the training set predictions
+  read_parquet(paths$output$train_card$local) %>%
+    mutate(run_id = !!run_id) %>%
+    relocate(run_id) %>%
+    write_parquet(paths$output$train_card$s3)
+
   # Upload the parameter search objects if CV was enabled. Requires some
   # cleaning since the Tidymodels output is stored as a nested data frame
   if (cv_enable) {
@@ -76,8 +80,8 @@ if (upload_enable) {
 
     # Upload the raw parameters object to S3 in case we need to use it later
     aws.s3::put_object(
-      paths$output$parameter_raw$local,
-      paths$output$parameter_raw$s3
+      file = paths$output$parameter_raw$local,
+      object = paths$output$parameter_raw$s3
     )
 
     # Upload the parameter ranges used for CV
@@ -91,10 +95,23 @@ if (upload_enable) {
       read_parquet(paths$output$parameter_raw$local) %>%
         tidyr::unnest(cols = .metrics) %>%
         mutate(run_id = !!run_id) %>%
+        # Each model fit can leave a warning in .notes, but notes don't
+        # record which config produced them. At .iter = 0 each fold holds
+        # all initial configs, so joining the notes unnested would attach
+        # every warning to every metrics row for that fold. Collapse notes
+        # to one row per fold and iteration first so the join can't
+        # multiply rows
         left_join(
-          rename(., notes = .notes) %>%
-            tidyr::unnest(cols = notes) %>%
-            rename(notes = note)
+          select(., id, .iter, .notes) %>%
+            tidyr::unnest(cols = .notes) %>%
+            group_by(id, .iter) %>%
+            summarize(
+              location = paste(unique(location), collapse = "; "),
+              type = paste(unique(type), collapse = "; "),
+              notes = paste(unique(note), collapse = "; "),
+              .groups = "drop"
+            ),
+          by = c("id", ".iter")
         ) %>%
         select(-.notes) %>%
         rename_with(~ gsub("^\\.", "", .x)) %>%
@@ -143,7 +160,6 @@ if (upload_enable) {
     )
 
 
-
   # 2.3. Evaluate --------------------------------------------------------------
 
   # Upload test set performance
@@ -166,6 +182,27 @@ if (upload_enable) {
     mutate(run_id = !!run_id) %>%
     relocate(run_id) %>%
     write_parquet(paths$output$performance_quantile_test_linear$s3)
+
+  # Upload train performance
+  message("Uploading training set evaluation")
+  read_parquet(paths$output$performance_train$local) %>%
+    mutate(run_id = !!run_id) %>%
+    relocate(run_id) %>%
+    write_parquet(paths$output$performance_train$s3)
+  read_parquet(paths$output$performance_quantile_train$local) %>%
+    mutate(run_id = !!run_id) %>%
+    relocate(run_id) %>%
+    write_parquet(paths$output$performance_quantile_train$s3)
+
+  message("Uploading training linear baseline")
+  read_parquet(paths$output$performance_train_linear$local) %>%
+    mutate(run_id = !!run_id) %>%
+    relocate(run_id) %>%
+    write_parquet(paths$output$performance_train_linear$s3)
+  read_parquet(paths$output$performance_quantile_train_linear$local) %>%
+    mutate(run_id = !!run_id) %>%
+    relocate(run_id) %>%
+    write_parquet(paths$output$performance_quantile_train_linear$s3)
 
   # Upload assessment set performance
   message("Uploading assessment set evaluation")
@@ -224,24 +261,39 @@ if (upload_enable) {
 
   # Upload metadata
   aws.s3::put_object(
-    paths$output$metadata$local,
-    paths$output$metadata$s3
+    file = paths$output$metadata$local,
+    object = paths$output$metadata$s3
   )
 
   # Upload finalized timings
   aws.s3::put_object(
-    paths$output$timing$local,
-    paths$output$timing$s3
+    file = paths$output$timing$local,
+    object = paths$output$timing$s3
   )
 
   # Upload performance report
   aws.s3::put_object(
-    paths$output$report_performance$local,
-    paths$output$report_performance$s3
+    file = paths$output$report_performance$local,
+    object = paths$output$report_performance$s3
+  )
+
+  # Upload feature report
+  if (feature_report_enable) {
+    message("Uploading feature report")
+    aws.s3::put_object(
+      file = paths$output$report_model_features$local,
+      object = paths$output$report_model_features$s3
+    )
+  }
+
+
+  # 2.6. DVC lock file ---------------------------------------------------------
+  message("Pushing dvc.lock to ", paths$input$dvc_lock$s3)
+  aws.s3::put_object(
+    file = paths$input$dvc_lock$local,
+    object = paths$input$dvc_lock$s3
   )
 }
-
-
 
 
 #- - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - -
@@ -287,7 +339,7 @@ if (upload_enable) {
       ) %>%
       mutate(township_name = town_convert(geography_id)) %>%
       select(cod, township_name) %>%
-      mutate(across(where(is.numeric), round, 2)) %>%
+      mutate(across(where(is.numeric), \(x) round(x, 2))) %>%
       arrange(cod) %>%
       knitr::kable(format = "rst") %>%
       as.character() %>%

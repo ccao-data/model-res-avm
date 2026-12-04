@@ -43,17 +43,18 @@ model_file_dict <- function(run_id = NULL, year = NULL) {
     split(., .$type) %>%
     purrr::map(., ~ split(.x, .x$name, drop = TRUE)) %>%
     purrr::map(., ~ purrr::map(.x, function(x) {
+      # Only return the s3 and local paths, and drop any NA values
       as.list(x)[!is.na(x) & names(x) %in% c("s3", "local")]
     }))
 
   return(dict)
 }
 
-# Get a vector of S3 paths to the artifacts for a given model run
+# Get a vector of S3 paths to the output artifacts for a given model run
 model_get_s3_artifacts_for_run <- function(run_id, year) {
   # Get paths of all run objects based on the file dictionary
   paths <- model_file_dict(run_id, year)
-  s3_objs <- grep("s3://", unlist(paths), value = TRUE)
+  s3_objs <- grep("s3://", unlist(paths$output), value = TRUE)
   bucket <- strsplit(s3_objs[1], "/")[[1]][3]
 
   # First get anything partitioned only by year
@@ -106,12 +107,70 @@ model_delete_run <- function(run_id, year) {
     purrr::walk(aws.s3::delete_object)
 }
 
+# Used to delete all junk runs for a given year. Defaults to the current year.
+# Set dry_run = FALSE to actually delete. When TRUE (default), only prints the
+# run IDs that would be deleted
+model_delete_junk_runs <- function(year = NULL, dry_run = TRUE) {
+  if (is.null(year)) {
+    year <- format(Sys.Date(), "%Y")
+  }
+  conn <- DBI::dbConnect(
+    noctua::athena(),
+    s3_staging_dir = "s3://ccao-athena-results-us-east-1/",
+    region_name = "us-east-1",
+    rstudio_conn_tab = FALSE
+  )
+  on.exit(DBI::dbDisconnect(conn))
+  result <- DBI::dbGetQuery(
+    conn,
+    glue::glue_sql(
+      "SELECT run_id FROM model.metadata
+      WHERE run_type = 'junk' AND year = {year}",
+      .con = conn
+    )
+  )
+  run_ids <- result$run_id
+  if (length(run_ids) == 0) {
+    message("No junk runs found for year ", year)
+    return(invisible(character(0)))
+  }
+  if (dry_run) {
+    message(
+      "Dry run -- ", length(run_ids), " junk run(s) would be deleted ",
+      "for year ", year, ":\n",
+      paste0("- ", run_ids, collapse = "\n")
+    )
+    return(invisible(run_ids))
+  }
+  if (interactive()) {
+    message(
+      "About to delete ", length(run_ids), " junk run(s) for ", year, ":\n",
+      paste0("- ", run_ids, collapse = "\n")
+    )
+    answer <- readline(prompt = "Type 'yes' to confirm: ")
+    if (!identical(answer, "yes")) {
+      message("Deletion cancelled")
+      return(invisible(run_ids))
+    }
+  }
+  message("Deleting ", length(run_ids), " junk run(s) for year ", year)
+  purrr::iwalk(
+    run_ids,
+    function(run_id, idx) {
+      message("Deleting run ", idx, "/", length(run_ids), ": ", run_id)
+      model_delete_run(run_id = run_id, year = year)
+    }
+  )
+  invisible(run_ids)
+}
+
 # Used to tag existing runs by updating the metadata `run_type` field
 model_tag_run <- function(run_id, year, run_type) {
   paths <- model_file_dict(run_id, year)
   possible_run_types <- c(
     "junk", "rejected", "test",
-    "baseline", "candidate", "final"
+    "baseline", "candidate", "final",
+    "comps"
   )
   if (!run_type %in% possible_run_types) {
     stop(
@@ -131,7 +190,7 @@ model_fetch_run <- function(run_id, year) {
   tictoc::tic(paste0("Fetched run: ", run_id))
 
   paths <- model_file_dict(run_id, year)
-  s3_objs <- grep("s3://", unlist(paths), value = TRUE)
+  s3_objs <- grep("s3://", unlist(paths$output), value = TRUE)
   bucket <- strsplit(s3_objs[1], "/")[[1]][3]
 
   for (path in paths$output) {
@@ -182,49 +241,156 @@ extract_num_iterations <- function(x) {
   length(evals)
 }
 
-# Extract weights for model features based on tree importance. Assumes that
-# the model was trained with the `valids` parameter set such that error metrics
-# are saved for each tree on the model$record_evals attribute. The output
-# weights are useful for computing comps using leaf node assignments
+# Helper function to return weights for comps
+
+# The `extract_tree_weights` function allows the user to return weights
+# for each tree in a LightGBM model. Based on internal testing, we currently
+# default to an unweighted value of 1 / n_trees for each tree. This returns
+# a single vector with a length of the number of trees.
+
+# Inputs:
+#   model:      Lightgbm model
+#   leaf_idx:   integer matrix [training data x trees] of leaf indices
+#   init_score: mean value of sale prices in the training data
+#   algorithm:  type of algorithm to use. Set in params.yaml. Possible types
+#               unweighted, unweighted_with_error_reduction, error_reduction,
+#               and prediction_variance
+#   outcome:    Predicted FMV values for each observation in the training data
+# Returns:
+#   weights: numeric matrix [n_obs x n_trees] where each row sums to 1
 extract_tree_weights <- function(model,
-                                 init_score,
-                                 training_data,
-                                 outcome,
-                                 num_iterations) {
-  tree_predictions <- matrix(
-    nrow = nrow(training_data),
-    ncol = num_iterations + 1
+                                 leaf_idx,
+                                 init_score = NULL,
+                                 algorithm = "unweighted",
+                                 outcome = NULL) {
+  n_obs <- nrow(leaf_idx)
+  n_trees <- ncol(leaf_idx)
+
+  # Validate algorithm arg
+  valid_algorithms <- c(
+    "unweighted",
+    "prediction_variance",
+    "unweighted_with_error_reduction",
+    "error_reduction"
   )
-  tree_predictions[, 1] <- init_score
-  for (num_iteration in seq_len(num_iterations)) {
-    if (num_iteration %% 100 == 0) {
-      message(
-        glue::glue("Extracting weights for tree {num_iteration}")
-      )
-    }
-    tree_predictions[, num_iteration + 1] <- predict(
-      object = model,
-      newdata = as.matrix(training_data),
-      num_iteration = num_iteration
+
+  if (!algorithm %in% valid_algorithms) {
+    stop(
+      "Invalid algorithm '", algorithm, "'. Must be one of: ",
+      paste0(valid_algorithms, collapse = ", ")
     )
   }
+
+  # ---------------------------------------------------------
+  # Unweighted:
+  # Vector with 1/n_trees for each tree. This is the default input.
+  # This returns a vector with the length of the number of trees.
+  # ---------------------------------------------------------
+  if (algorithm == "unweighted") {
+    weights <- rep(1 / n_trees, n_trees)
+
+    return(weights)
+  }
+
+  # ---------------------------------------------------------
+  # Prediction_variance:
+  # Vector for tree weights based on variance of leaf values across data.
+  # This returns a vector with the length of the number of trees.
+  # ---------------------------------------------------------
+  if (algorithm == "prediction_variance") {
+    tree_dt <- lgb.model.dt.tree(model)
+    leaf_lookup <- tree_dt[
+      !is.na(leaf_index),
+      c("tree_index", "leaf_index", "leaf_value")
+    ]
+
+    var_per_tree <- numeric(n_trees)
+
+    for (t in seq_len(n_trees)) {
+      # LightGBM is 0-indexed
+      this_tree <- subset(leaf_lookup, tree_index == (t - 1L))
+      m <- match(leaf_idx[, t], this_tree$leaf_index)
+      # incremental outputs for this tree across training rows
+      incr <- this_tree$leaf_value[m]
+      var_per_tree[t] <- stats::var(incr, na.rm = TRUE)
+    }
+
+    var_per_tree[is.na(var_per_tree)] <- 0
+    summed_variance <- sum(var_per_tree)
+    weights <- var_per_tree / summed_variance
+
+    return(weights)
+  }
+
+  # ---------------------------------------------------------
+  # Remaining algorithms require tree-based improvements to the predicted values
+  # ---------------------------------------------------------
+
+  init_vec <- rep_len(as.numeric(init_score), n_obs)
+
+  # Lookup: leaf_index -> leaf_value for each tree
+  # (LightGBM tree_index is 0-based)
+  tree_dt <- lgb.model.dt.tree(model)
+  leaf_lookup <- tree_dt[
+    !is.na(leaf_index),
+    c("tree_index", "leaf_index", "leaf_value")
+  ]
+
+  leaf_values <- matrix(NA_real_, nrow = n_obs, ncol = n_trees)
+  for (t in seq_len(n_trees)) {
+    # The trees in the LightGBM tree structure dataframe are 0-indexed
+    this_tree <- subset(leaf_lookup, tree_index == (t - 1L))
+    m <- match(leaf_idx[, t], this_tree$leaf_index)
+    leaf_values[, t] <- this_tree$leaf_value[m]
+  }
+
+  # Compute rolling sums of leaf node values across rows to get predicted
+  # values for each tree. Applying this operation across rows transposes the
+  # dataframe, so we need to transpose it back
+  leaf_cumsum <- t(apply(leaf_values, 1, cumsum))
+
+  # Predictions after each tree: col1 = F0, then cumulative after each tree
+  tree_predictions <- cbind(unname(init_vec), leaf_cumsum)
+
+  # Ensure no name is carried over
+  colnames(tree_predictions) <- NULL
+
+  # Absolute errors vs outcome for each prefix
   tree_errors <- abs(outcome - tree_predictions)
-  # Get a lagged diff of the error matrix by row. Since diff() operates on
-  # matrix columns, we need to transpose the input
-  diff_in_errors <- tree_errors %>%
-    t() %>%
-    diff(1, 1) %>%
-    t() * -1
 
-  diff_in_errors <- diff_in_errors %>%
-    apply(2, function(x) ifelse(x < 0, 0, x))
+  # Improvement per tree = previous error - next error
+  prev_err <- tree_errors[, 1:n_trees, drop = FALSE]
+  next_err <- tree_errors[, 2:(n_trees + 1L), drop = FALSE]
 
-  # Take proportion of diff in errors over total diff in
-  # errors from all trees
-  weights <- diff_in_errors / rowSums(diff_in_errors)
+  # ---------------------------------------------------------
+  # Unweighted_with_error_reduction:
+  # Weights are 1/n_improving trees for trees which reduce errors, 0 otherwise.
+  # This returns a matrix with dimensions of observations x trees.
+  # ---------------------------------------------------------
+  if (algorithm == "unweighted_with_error_reduction") {
+    improving <- prev_err > next_err
+    n_improving <- rowSums(improving)
+
+    weights <- improving / n_improving
+
+    return(weights)
+  }
+
+  # ---------------------------------------------------------
+  # Proportional_error_reduction:
+  # Weights are proportional to the reduction in error (prev_err - next_err) for
+  # improving trees, 0 otherwise. This returns a matrix with dimensions of
+  # observations x trees.
+  # ---------------------------------------------------------
+  diff_in_errors <- pmax(0, prev_err - next_err)
+  dim(diff_in_errors) <- dim(prev_err)
+
+  # Normalize row-wise
+  row_sums <- rowSums(diff_in_errors)
+  weights <- diff_in_errors / row_sums
   weights[is.nan(weights)] <- 0
 
-  return(weights)
+  weights
 }
 
 # Given the result of a CV search, get the number of iterations from the
@@ -437,4 +603,58 @@ create_rolling_origin_splits <- function(data,
     subclass = c("rolling_origin", "rset")
   )
   return(rset)
+}
+
+# Validate that each schema's display_name fields match the column headers in
+# the template workbook. Catches drift between the schema and the template
+# (e.g. a column added to one but not the other). Normalizes whitespace so
+# minor spacing differences in the xlsx don't cause false failures.
+validate_schema_vs_template <- function(
+  schema, template_path, sheet_name, header_row
+) {
+  normalize <- function(x) gsub("\\s+", " ", trimws(x))
+  wb_tmpl <- loadWorkbook(template_path)
+  tmpl_df <- readWorkbook(
+    wb_tmpl,
+    sheet = sheet_name,
+    colNames = FALSE,
+    skipEmptyRows = FALSE
+  )
+  tmpl_headers <- normalize(as.character(unlist(tmpl_df[header_row, ])))
+  schema_names <- normalize(
+    vapply(schema, function(x) x$display_name, character(1))
+  )
+  n_schema <- length(schema_names)
+  n_tmpl <- length(tmpl_headers)
+  if (n_schema != n_tmpl) {
+    stop(glue(
+      "Schema has {n_schema} columns but '{sheet_name}' template has ",
+      "{n_tmpl}. Update the schema or template so they match."
+    ))
+  }
+  mismatches <- which(schema_names != tmpl_headers)
+  if (length(mismatches) > 0) {
+    mismatch_msg <- paste(vapply(mismatches, function(i) {
+      glue(
+        "  Col {i}: schema='{schema_names[i]}'",
+        " vs template='{tmpl_headers[i]}'"
+      )
+    }, character(1)), collapse = "\n")
+    stop(glue(
+      "Column display name mismatches in '{sheet_name}':\n{mismatch_msg}"
+    ))
+  }
+  invisible(NULL)
+}
+
+# Find a column's 1-based position in a schema list by name
+col_pos <- function(schema, col_name) {
+  pos <- which(names(schema) == col_name)
+  if (length(pos) == 0L) stop("Column '", col_name, "' not found in schema")
+  pos
+}
+
+# Indices of all schema columns whose `style` field equals `style_name`
+cols_with_style <- function(schema, style_name) {
+  which(vapply(schema, function(x) identical(x$style, style_name), logical(1)))
 }

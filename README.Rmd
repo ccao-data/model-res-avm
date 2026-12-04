@@ -31,6 +31,7 @@ This repository contains code, data, and documentation for the Cook County Asses
 | 2022        | North    | County-wide LightGBM model                  | R (Tidyverse / Tidymodels) | [Link](https://github.com/ccao-data/model-res-avm/tree/2022-assessment-year)                            |
 | 2023        | South    | County-wide LightGBM model                  | R (Tidyverse / Tidymodels) | [Link](https://github.com/ccao-data/model-res-avm/tree/2023-assessment-year)                            |
 | 2024        | City     | County-wide LightGBM model                  | R (Tidyverse / Tidymodels) | [Link](https://github.com/ccao-data/model-res-avm/tree/2024-assessment-year)                            |
+| 2025        | North    | County-wide LightGBM model                  | R (Tidyverse / Tidymodels) | [Link](https://github.com/ccao-data/model-res-avm/tree/2025-assessment-year)                            |
 
 # Model Overview
 
@@ -231,10 +232,11 @@ Model accuracy for each parameter combination is measured on a validation set us
 
 ### Features Used
 
-The residential model uses a variety of individual and aggregate features to determine a property's assessed value. We've tested a long list of possible features over time, including [walk score](https://gitlab.com/ccao-data-science---modeling/models/ccao_res_avm/-/blob/9407d1fae1986c5ce1f5434aa91d3f8cf06c8ea1/output/test_new_variables/county_walkscore.html), [crime rate](https://gitlab.com/ccao-data-science---modeling/models/ccao_res_avm/-/blob/9407d1fae1986c5ce1f5434aa91d3f8cf06c8ea1/output/test_new_variables/chicago_crimerate.html), [school districts](https://gitlab.com/ccao-data-science---modeling/models/ccao_res_avm/-/blob/9407d1fae1986c5ce1f5434aa91d3f8cf06c8ea1/output/test_new_variables/county_school_boundaries_mean_encoded.html), and many others. The features in the table below are the ones that made the cut. They're the right combination of easy to understand and impute, powerfully predictive, and well-behaved. Most of them are in use in the model as of `r Sys.Date()`.
+The residential model uses a variety of individual and aggregate features to determine a property's assessed value. We've tested a long list of possible features over time, including [walk score](https://gitlab.com/ccao-data-science---modeling/models/ccao_res_avm/-/blob/9407d1fae1986c5ce1f5434aa91d3f8cf06c8ea1/output/test_new_variables/county_walkscore.html), [crime rate](https://gitlab.com/ccao-data-science---modeling/models/ccao_res_avm/-/blob/9407d1fae1986c5ce1f5434aa91d3f8cf06c8ea1/output/test_new_variables/chicago_crimerate.html), [school districts](https://gitlab.com/ccao-data-science---modeling/models/ccao_res_avm/-/blob/9407d1fae1986c5ce1f5434aa91d3f8cf06c8ea1/output/test_new_variables/county_school_boundaries_mean_encoded.html), and many others. The features in the table below are the ones that made the cut. They're the right combination of easy to understand and impute, powerfully predictive, and well-behaved.
 
 ```{r feature_guide, message=FALSE, results='asis', echo=FALSE}
 library(dplyr)
+library(readr)
 library(tidyr)
 library(yaml)
 library(jsonlite)
@@ -316,37 +318,71 @@ param_notes <- param_tbl$value %>%
   )) %>%
   unlist()
 
-ccao::vars_dict %>%
-  inner_join(
-    param_tbl %>% mutate(description = param_notes),
-    by = c("var_name_model" = "value")
+param_tbl_fmt <- param_tbl %>%
+  mutate(description = param_notes) %>%
+  left_join(
+    ccao::vars_dict,
+    by = c("value" = "var_name_model")
   ) %>%
   group_by(var_name_pretty) %>%
   mutate(row = paste0("X", row_number())) %>%
   distinct(
-    `Feature Name` = var_name_pretty,
-    Category = var_type,
-    Type = var_data_type,
-    Notes = description,
-    var_value, row
+    feature_name = var_name_pretty,
+    variable_name = value,
+    description,
+    category = var_type,
+    type = var_data_type,
+    var_code, var_value, row
   ) %>%
-  mutate(Category = recode(
-    Category,
+  mutate(category = recode(
+    category,
     char = "Characteristic", acs5 = "ACS5", loc = "Location",
     prox = "Proximity", ind = "Indicator", time = "Time",
-    meta = "Meta", other = "Other", ccao = "Other"
+    meta = "Meta", other = "Other", ccao = "Other", shp = "Parcel Shape"
   )) %>%
   pivot_wider(
-    id_cols = `Feature Name`:`Notes`,
+    id_cols = feature_name:type,
     names_from = row,
-    values_from = var_value
+    values_from = c(var_code, var_value)
   ) %>%
-  unite("Possible Values", starts_with("X"), sep = ", ", na.rm = TRUE) %>%
-  mutate(Notes = replace_na(Notes, "")) %>%
-  arrange(Category) %>%
-  relocate(Notes, .after = everything()) %>%
+  unite(
+    "possible_codes",
+    starts_with("var_code_X"),
+    sep = ", ",
+    na.rm = TRUE
+  ) %>%
+  unite(
+    "possible_values",
+    starts_with("var_value_X"),
+    sep = ", ",
+    na.rm = TRUE
+  ) %>%
+  mutate(description = replace_na(description, "")) %>%
+  arrange(category, variable_name)
+
+# Write machine-readable version of the table to file
+param_tbl_fmt %>%
+  write_csv("docs/data-dict.csv")
+
+# Render human-readable version of the table to the doc
+param_tbl_fmt %>%
+  rename(
+    "Feature Name" = "feature_name",
+    "Variable Name" = "variable_name",
+    "Description" = "description",
+    "Category" = "category",
+    "Type" = "type",
+    "Possible Values (Encoded)" = "possible_codes",
+    "Possible Values (Semantic)" = "possible_values",
+  ) %>%
   knitr::kable(format = "markdown")
 ```
+
+We maintain a few useful resources for working with these features:
+
+- Once you've [pulled the input data](#getting-data), you can inner join the data to the CSV version of the data dictionary ([`docs/data-dict.csv`](./docs/data-dict.csv)) to filter for only the features that we use in the model.
+- You can browse our [data catalog](https://ccao-data.github.io/data-architecture/#!/overview) to see more details about these features, in particular the [residential model input view](https://ccao-data.github.io/data-architecture/#!/model/model.ccao_data_athena.model.vw_card_res_input) which is the source of our training data.
+- You can use the [`ccao` R package](https://ccao-data.github.io/ccao/) or its [Python equivalent](https://ccao-data.github.io/ccao/python/) to programmatically convert variable names to their human-readable versions ([`ccao::vars_rename()`](https://ccao-data.github.io/ccao/reference/vars_rename.html)) or convert numerically-encoded variables to human-readable values ([`ccao::vars_recode()`](https://ccao-data.github.io/ccao/reference/vars_recode.html). The [`ccao::vars_dict` object](https://ccao-data.github.io/ccao/reference/vars_dict.html) is also useful for inspecting the raw crosswalk that powers the rename and recode functions.
 
 #### Data Sources
 
@@ -356,15 +392,13 @@ We rely on numerous third-party sources to add new features to our data. These f
 |---------------------------------------------------|----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------|
 | Tax rate                                          | Cook County Clerk's Office                                                                                                                                                                                                                                                                               |
 | Airport noise                                     | Noise monitoring stations via the Chicago Department of Aviation                                                                                                                                                                                                                                         |
-| Road proximity                                    | Buffering [OpenStreetMap](https://www.openstreetmap.org/#map=10/41.8129/-87.6871) motorway, trunk, and primary roads                                                                                                                                                                                     |
+| Road proximity                                    | Buffering [IDOT](https://apps1.dot.illinois.gov/gist2/) roads                                                                                                                                                                                     |
 | Flood risk and direction                          | [First Street](https://firststreet.org/risk-factor/flood-factor/) flood data                                                                                                                                                                                                                                         |
 | All Census features                               | [ACS 5-year estimates](https://www.census.gov/programs-surveys/acs/technical-documentation/table-and-geography-changes/2018/5-year.html) for each respective year                                                                                                                                        |
 | Elementary school district or attendance boundary | [Cook County school district boundaries](https://datacatalog.cookcountyil.gov/GIS-Maps/Historical-ccgisdata-Elementary-School-Tax-Distric/an6r-bw5a) and [CPS attendance boundaries](https://data.cityofchicago.org/Education/Chicago-Public-Schools-Elementary-School-Attendanc/7edu-z2e8)              |
 | High school district or attendance boundary       | [Cook County high school district boundaries](https://datacatalog.cookcountyil.gov/GIS-Maps/Historical-ccgisdata-High-School-Tax-Dist-2016/h3xu-azvs) and [CPS high school attendance boundaries](https://data.cityofchicago.org/Education/Chicago-Public-Schools-High-School-Attendance-Boun/y9da-bb2y) |
 | Walkability                                       | The [Chicago Metropolitan Agency for Planning's](https://www.cmap.illinois.gov/) ON TO 2050 [Walkability Scores](https://datahub.cmap.illinois.gov/datasets/CMAPGIS::walkability-2018/about)                                                    |
 | Subdivision, unincorporated areas, SSAs, etc.     | Cook County GIS                                                                                                                                                                                                                                                                                          |
-| PUMA Housing Index                                | [DePaul Institute for Housing Studies](https://www.housingstudies.org/)                                                                                                                                                                                                                                  |
-| School Ratings                                    | [GreatSchools.org](https://greatschools.org/), aggregated to the district level                                                                                                                                                                                                                           |
 | Distance to CTA, PACE, Metra                      | Each agency's respective [GTFS feed](https://gtfs.org/), which contains the location of stops and lines                                                                                                                                                                                                  |
 
 #### Features Excluded
@@ -391,6 +425,28 @@ The model uses two primary data sets that are constructed by the [ingest stage](
 * [`assessment_data`](#getting-data) - Includes all residential properties (sold and unsold) which need assessed values. This is the data the final model is used on. Its approximate size is 1.1 million rows with 100 features.
 
 These data sets contain only *residential single- and multi-family properties*. Single-family includes property [classes](https://prodassets.cookcountyassessor.com/s3fs-public/form_documents/classcode.pdf) 202, 203, 204, 205, 206, 207, 208, 209, 210, 234, 278, and 295. Multi-family includes property classes 211 and 212. Bed and breakfast properties (class 218 and 219) are considered single-family for the sake of modeling, but are typically valued later by hand. Other residential properties, such as condominiums (class 299 and 399) are valued [using a different model](https://github.com/ccao-data/model-condo-avm).
+
+#### Types of Sales Excluded
+
+The key objective of the model is to fairly estimate what a home could sell for in a fair, arm's-length, open-market transaction. It's important to train the model on high-quality sales that are representative of the market, and to exclude sales that are not representative. For example, a sale price of $3M for an 800 square foot (S.F.) home, in a community where homes of this size tend to sell between $200k - $400k, is not a representative sale. (This may indicate a flip.) If this sale was used to train the model, then the model could learn that _all_ 800 S.F. homes in this region are worth around $3M, and should be assessed and taxed accordingly. (More realistically, the inclusion of this single outlier could increase the _average_ estimated sale of 800 S.F. homes in this community by an undetermined amount.)
+
+We accomplish these exclusions in multiple ways:
+
+- **Excluding sales with prices that are statistical outliers.**  A "statistical outlier" is a sale price that is statistically higher or lower than sale prices of other similar homes, such as our hypothetical $3M example above. Often, these price outliers tend to indicate substantial characteristics errors.  This outlier aproach was developed in partnership with the [Mansueto Institute](https://miurban.uchicago.edu/). See the sales validation code at [ccao-data/model-sales-val](https://github.com/ccao-data/model-sales-val).
+
+- **Excluding sales based on other transaction data.** In addition to removing sales because they have sale prices that are statistically high or low, other transaction features are useful for identifying sales that should be removed from the model. They are:
+
+| Transaction feature | How transaction feature is used |
+| --------------------- | ---------------------------------------------------------------------------------------- |
+| Sale price | The model is trained only on sale prices > $10k. Many sale prices below this amount are, for example, deeded parking spots rather than houses. |
+| Year of sale | Only sales from the last 9 years are used to train the model. This provides a sufficient amount of transaction data for accurate training and prediction, without including price information that is extremely out-of-date. |
+| Back-to-back sales | We currently remove any back-to-back sales (sales of the same PIN within the same year) that sell for the same price in both sales (as this likely indicates something awry) - we are investigating whether or not to include back-to-back sales of differing prices, but currently include them. |
+| Number of PINs in the sale | The model is trained using only single-PIN sales. When one sale price is attributed to a sale of two PINs, it's not clear how much each PIN's value individually contributed to the sale price, so multi-PIN sales are excluded. |
+| Number of buildings | The model is trained using only single-building PINs. When one sale price is attributed to a sale with two buildings, it's not clear how much each building's value individually contributed to the sale price, so multi-building sales are excluded. |
+| Deed Type | The model is trained using Warranty Deeds, Trustee Deeds, and Other deed types. Quit Claim, Executor, and Beneficial Institution may represent non-arm's-length transactions, and are excluded from the model training. |
+| Buyer-seller attributes | The model is trained on sales between non-corporate unrelated buyers and sellers. We exclude sales between corporate affiliates, related individuals, Bank REO (Real Estate Owned), sales involving a financial institution or government agency, and sales in lieu of foreclosure. |
+
+**Analyst review.** Finally, CCAO residential analysts can manually review sales and inform us of sales that we should not use to train the model. Currently, the only sales we exclude due to analyst review are sales of homes for which an analyst finds that the square footage or age are significantly incorrect in our data.
 
 ##### Using `training_data`
 
@@ -432,8 +488,8 @@ The pipeline also uses a few secondary data sets in the valuation process. These
 
 * [`char_data`](#getting-data) - The complete `assessment_data` set as well as the same data for the previous year. This data is used for automated model performance reporting rather than valuation.
 * [`complex_id_data`](#getting-data) - Complex identifiers for class 210 and 295 town/rowhomes. Intended to group like units together to ensure that nearly identical units in close proximity receive the same assessed value. This is accomplished with a "fuzzy grouping" strategy that allows slightly dissimilar characteristics.
-* [`hie_data`](#getting-data) - Home improvement exemption data used to evaluate whether the pipeline correctly updates card-level characteristics triggered by the expiration of home improvement exemptions.
-* [`land_site_rate_data`](#getting-data) - Fixed, PIN-level land values for class 210 and 295 units. Provided by the Valuations department. Not always used, so may be 0 rows for certain years.
+* [`hie_data`](#getting-data) - Home improvement exemption data used to evaluate whether the pipeline correctly updates card-level characteristics triggered by the expiration of [home improvement exemptions](https://github.com/ccao-data/wiki/blob/master/Residential/Home-Improvement-Exemptions.md).
+* [`land_site_rate_data`](#getting-data) - Fixed, PIN-level land values for class 210 and 295 units. Provided by the Valuations department. Not always used, so may be unavailable or 0 rows for certain years.
 * [`land_nbhd_rate_data`](#getting-data) - Fixed $/sqft land rates by assessor neighborhood for residential property classes except 210 and 295. Provided by the Valuations department.
 
 #### Representativeness
@@ -463,11 +519,13 @@ There a few caveats with this approach and with balance testing in general:
 
 In addition to the first-pass modeling done by LightGBM, the CCAO also performs a set of simple adjustments on the initial predicted values from the `assess` stage. These adjustments are internally called "post-modeling," and are responsible for correcting minor deficiencies in the initial predictions. Specifically, post-modeling will:
 
-1. Aggregate values for multi-card properties to the PIN level, then disaggregate them back to the card level. A check is used to ensure that the PIN-level assessed value is not significantly greater than the prior year's value. This is needed because often back buildings (ADUs, secondary buildings) will receive a much higher initial value than they are actually worth (since they are not differentiated as ADUs by the model).
+1. Handle multi-card properties. For PINs with more than 3 cards, this means summing the estimate for each card to the PIN level, then disaggregating back to the card level. For PINs with 3 or fewer cards, the initial prediction of the *largest* card (plus the building square footage of the remaining cards) is used as the PIN-level estimate. For a more detailed explanation of multi-card handling, see the [multi-card wiki entry](https://github.com/ccao-data/wiki/blob/master/Residential/Multi-Card%20PINs/multi_card_explainer.md).
 
-2. Ensure that nearly identical properties are identically valued. For some property classes, such as 210 and 295s, we manually adjust values such that all identical properties in the same complex receive the same predicted value. This is accomplished by replacing individual predicted values with the average predicted value for the complex.
+2. Handle prorated PINs. When a single building spans multiple PINs, each one technically contains only a portion of the structure. To ensure fair valuation, the model's estimates are adjusted so that the building’s total value is distributed proportionally across its PINs. This involves calculating an average building-only value, prorating it based on each PIN’s share, and then adding back PIN-specific land value. For more detail, see the [proration wiki entry](https://github.com/ccao-data/wiki/blob/master/Residential/Proration/proration_explainer.md).
 
-3. Round PIN-level values (typically to the nearest $1,000). This is done to indicate that model values are _estimates_, not precise values.
+3. Ensure that nearly identical properties are identically valued. For some property classes, such as 210 and 295s, we manually adjust values such that all identical properties in the same complex receive the same predicted value. This is accomplished by replacing individual predicted values with the average predicted value for the complex.
+
+4. Round PIN-level values (typically to the nearest \$1,000). This is done to indicate that model values are *estimates*, not precise values.
 
 These adjustments have been collectively approved by the senior leadership of the CCAO. They are designed to limit the impact of data integrity issues, prevent regressivity in assessment, and ensure that people with nearly identical properties receive the same value.
 
@@ -523,6 +581,20 @@ This repository represents a significant departure from the old [residential mod
 * Refactored shared pipeline logic into [separate scripts](./R/setup.R) to simplify development and maintainability.
 * Separated development/reporting dependencies from primary dependencies using [renv profiles](#profiles-and-lockfiles) to increase replicability.
 
+### [`assessment-year-2025`](https://github.com/ccao-data/model-res-avm/tree/2025-assessment-year)
+
+* Re-worked multi-card PIN valuation (see [#328](https://github.com/ccao-data/model-res-avm/pull/328)). The new method combines the building square footage of all cards into the largest PIN, then uses that PIN's prediction as the final value. This leads to fewer overpredictions for the common "big house + coach house" situation. Only applies to PINs with less than 4 cards.
+* Added new features: daily traffic counts, parcel geometry (vertices, angles, shape), distance to stadium, distance to new construction.
+* Removed features: number of schools within 1/2 mile, school ratings within 1/2 mile, homeowner exemption duration/indicator, corner lot indicator, some ACS features, airport noise indicator.
+* Modified features: distance to road now uses Illinois Department of Transportation street data instead of OpenStreetMap.
+* Added _lots_ of additional bug fixes and minor improvements.
+
+### [`assessment-year-2026`](https://github.com/ccao-data/model-res-avm/tree/2026-assessment-year)
+
+* Changed how complex IDs are generated for class 210 and 295 town/rowhomes. The new method removes grouping on class since
+ID generation already fuzzy matches on year built, the only difference between the classes.
+* Greatly expanded analyst hand-review into the sales validation process, augmenting the preexisting algorithmic checks. Analyst decisions supercede any conflicting algorithmic outcomes now.
+
 # Ongoing Issues
 
 The CCAO faces a number of ongoing issues which make modeling difficult. Some of these issues are in the process of being solved; others are less tractable. We list them here for the sake of transparency and to provide a sense of the challenges we face.
@@ -556,9 +628,9 @@ The property characteristics we track can sometimes be incorrect or outdated. Th
 
 These errors can cause under- *or* over-assessment. If you believe your property has been misvalued due to a characteristic error or the property characteristics recorded on our website are incorrect. Please [contact our office](https://www.cookcountyassessor.com/contact) to file a property characteristic appeal.
 
-##### Non-Arms-Length Sales
+##### Non-Arms-Length/Non-Market Sales
 
-It is difficult for our office to determine whether or not any given property sale is [arms-length](https://www.investopedia.com/terms/a/armslength.asp). Non-arms-length sales, such as selling your home to a family member at a discount, can bias the model and result in larger assessment errors. We do our best to [remove non-arms-length sales](#representativeness), but it's nearly impossible to know for certain that every transaction is valid.
+It is difficult for our office to determine whether or not any given property sale is [arms-length](https://www.investopedia.com/terms/a/armslength.asp). Non-arms-length and non-market sales, such as selling your home to a family member at a discount, can bias the model and result in larger assessment errors. We do our best to [remove such sales](#representativeness), but it's nearly impossible to know for certain that every transaction is valid.
 
 ##### Incentives Not to Disclose Accurate Information
 
@@ -596,7 +668,7 @@ There are over one million residential properties in Cook County spanning a huge
 
 **Q: My home has been sold recently. Why isn't my assessed value equal to my sale price?**
 
-Setting the assessed value of a home equal to the value of a recent sale is called selective appraisal or sales chasing. Sales chasing can artificially improve assessment performance statistics and bias statistical models. Worse, it can bias assessment accuracy in favor of recently sold properties, giving an unfair advantage to areas or properties with high turnover. For more information, see [Appendix E of the IAAO Standard on Ratio Studies](https://www.iaao.org/media/standards/Standard_on_Ratio_Studies.pdf).
+Setting the assessed value of a home equal to the value of a recent sale is called selective appraisal or sales chasing. Sales chasing can artificially improve assessment performance statistics and bias statistical models. Worse, it can bias assessment accuracy in favor of recently sold properties, giving an unfair advantage to areas or properties with high turnover. For more information, see [Appendix E of the IAAO Standard on Ratio Studies](https://www.iaao.org/wp-content/uploads/Standard_on_Ratio_Studies.pdf).
 
 **Q: How are comparables used in the model?**
 
@@ -624,7 +696,7 @@ We decided that performance was more important than the easy interpretability of
 
 **Q: How do you measure model performance?**
 
-Assessors tend to use [housing and assessment-specific measurements](https://www.iaao.org/media/standards/Standard_on_Ratio_Studies.pdf) to gauge the performance of their mass appraisal systems, including:
+Assessors tend to use [housing and assessment-specific measurements](https://www.iaao.org/wp-content/uploads/Standard_on_Ratio_Studies.pdf) to gauge the performance of their mass appraisal systems, including:
 
 * [COD (Coefficient of Dispersion)](https://ccao-data.github.io/assessr/reference/cod.html)
 * [PRD (Price-Related Differential)](https://ccao-data.github.io/assessr/reference/prd.html)
@@ -661,6 +733,20 @@ We also publish a Docker image containing the model code and all of the dependen
 5. (Optional) The `finalize` step of the model pipeline requires some additional dependencies for generating a model performance report. Install these additional dependencies by running `renv::restore(lockfile = "renv/profiles/reporting/renv.lock")`. These dependencies must be installed in addition to the core dependencies installed in step 4. If dependencies are not installed, the report will fail to generate and the pipeline stage will print the error message to the report file at `reports/performance.html`; the pipeline will continue to execute in spite of the failure.
 
 For installation issues, particularly related to package installation and dependencies, see [Managing R dependencies](#managing-r-dependencies) and [Troubleshooting](#troubleshooting).
+
+#### Installation Using Docker
+
+You can build a Docker image to run the model using the Dockerfile in the root of this repo:
+
+```bash
+docker build .
+```
+
+**Warning**: Since renv must install some packages from GitHub, Docker builds often run into GitHub rate limits, which can cause the build to fail. To get around the rate limit, mount a GitHub Personal Access Token as a [build secret](https://docs.docker.com/build/building/secrets/). For example, if you follow the common pattern of storing a token in the `~/.Renviron` config file, then the following command will mount that token into the build context:
+
+```bash
+GITHUB_PAT=$(grep '^GITHUB_PAT=' ~/.Renviron | cut -d '=' -f2-) docker build --secret id=github_token,env=GITHUB_PAT .
+```
 
 ### Running
 
@@ -813,6 +899,44 @@ The data issue caused some sales to be omitted from the `2024-02-06-relaxed-tris
 - [land_site_rate_data.parquet](https://ccao-data-public-us-east-1.s3.amazonaws.com/models/inputs/res/2024/run_id=2024-03-17-stupefied-maya/land_site_rate_data.parquet)
 - [training_data.parquet](https://ccao-data-public-us-east-1.s3.amazonaws.com/models/inputs/res/2024/run_id=2024-03-17-stupefied-maya/training_data.parquet)
 
+#### 2025
+
+- [assessment_data.parquet](https://ccao-data-public-us-east-1.s3.amazonaws.com/models/inputs/res/2025/assessment_data.parquet)
+- [char_data.parquet](https://ccao-data-public-us-east-1.s3.amazonaws.com/models/inputs/res/2025/char_data.parquet)
+- [complex_id_data.parquet](https://ccao-data-public-us-east-1.s3.amazonaws.com/models/inputs/res/2025/complex_id_data.parquet)
+- [hie_data.parquet](https://ccao-data-public-us-east-1.s3.amazonaws.com/models/inputs/res/2025/hie_data.parquet)
+- [land_nbhd_rate_data.parquet](https://ccao-data-public-us-east-1.s3.amazonaws.com/models/inputs/res/2025/land_nbhd_rate_data.parquet)
+- [training_data.parquet](https://ccao-data-public-us-east-1.s3.amazonaws.com/models/inputs/res/2025/training_data.parquet)
+
+#### 2026
+
+After the initial 2026 model run the CCAO was informed by the Illinois Department of Revenue that some relevant home sales from 2025 were missing from our database. After ingesting these new sales, the model was re-run, so there are _two_ final 2026 models.
+
+| Model Run                 | Relevant Townships                                                                | Number of Sales for Training |
+|---------------------------|-----------------------------------------------------------------------------------|------------------------------|
+| 2026-02-11-recursing-rob  | Berwyn, Bremen, Cicero, Lyons, Oak Park, Palos, River Forest, Riverside, Stickney |                       396,480 |
+| 2026-07-30-ecstatic-carly | Bloom, Calumet, Lemont, Orland, Proviso, Rich, Thornton, Worth                    |                       405,195 |
+
+The two models perform almost identically, but the CCAO decided that even such a minor improvement was worth re-running the model.
+
+##### 2026-02-11-recursing-rob
+
+- [assessment_data.parquet](https://ccao-data-public-us-east-1.s3.amazonaws.com/models/inputs/res/2026/run_id=2026-02-11-recursing-rob/assessment_data.parquet)
+- [char_data.parquet](https://ccao-data-public-us-east-1.s3.amazonaws.com/models/inputs/res/2026/run_id=2026-02-11-recursing-rob/char_data.parquet)
+- [complex_id_data.parquet](https://ccao-data-public-us-east-1.s3.amazonaws.com/models/inputs/res/2026/run_id=2026-02-11-recursing-rob/complex_id_data.parquet)
+- [hie_data.parquet](https://ccao-data-public-us-east-1.s3.amazonaws.com/models/inputs/res/2026/run_id=2026-02-11-recursing-rob/hie_data.parquet)
+- [land_nbhd_rate_data.parquet](https://ccao-data-public-us-east-1.s3.amazonaws.com/models/inputs/res/2026/run_id=2026-02-11-recursing-rob/land_nbhd_rate_data.parquet)
+- [training_data.parquet](https://ccao-data-public-us-east-1.s3.amazonaws.com/models/inputs/res/2026/run_id=2026-02-11-recursing-rob/training_data.parquet)
+
+##### 2026-07-30-ecstatic-carly (final)
+
+- [assessment_data.parquet](https://ccao-data-public-us-east-1.s3.amazonaws.com/models/inputs/res/2026/run_id=2026-07-30-ecstatic-carly/assessment_data.parquet)
+- [char_data.parquet](https://ccao-data-public-us-east-1.s3.amazonaws.com/models/inputs/res/2026/run_id=2026-07-30-ecstatic-carly/char_data.parquet)
+- [complex_id_data.parquet](https://ccao-data-public-us-east-1.s3.amazonaws.com/models/inputs/res/2026/run_id=2026-07-30-ecstatic-carly/complex_id_data.parquet)
+- [hie_data.parquet](https://ccao-data-public-us-east-1.s3.amazonaws.com/models/inputs/res/2026/run_id=2026-07-30-ecstatic-carly/hie_data.parquet)
+- [land_nbhd_rate_data.parquet](https://ccao-data-public-us-east-1.s3.amazonaws.com/models/inputs/res/2026/run_id=2026-07-30-ecstatic-carly/land_nbhd_rate_data.parquet)
+- [training_data.parquet](https://ccao-data-public-us-east-1.s3.amazonaws.com/models/inputs/res/2026/run_id=2026-07-30-ecstatic-carly/training_data.parquet)
+
 For other data from the CCAO, please visit the [Cook County Data Portal](https://datacatalog.cookcountyil.gov/).
 
 ## System Requirements
@@ -860,6 +984,64 @@ The process for updating *dependencies for other lockfiles** is more complex, si
 3. Run `renv::install("<dependency_name>")` to add or update the dependency as necessary
 4. Run `renv::snapshot()` to update the reporting lockfile with the dependencies defined in the `DESCRIPTION` file
 5. Run `renv::activate(profile = "default")` if you would like to switch back to the default renv profile
+
+### Upgrading All Dependencies
+
+Every so often, we need to upgrade all of our renv dependencies at once. This is common when upgrading to a new R major version, which often introduces breaking changes with old package versions.
+
+To **update all dependencies**, perform the following steps for each profile (`default`, `reporting`, and `dev`):
+
+1. Remove the existing renv library and staging folders for the profile to clear out old package versions
+2. Open an `R` shell and activate the renv profile
+    1. To ensure complete activation, this requires closing the R shell and reopening it after calling `renv::activate()`
+3. Install packages based on the profile dependencies listed in the `DESCRIPTION` file
+4. Snapshot the packages to update the renv lockfile for the profile
+5. Run a model to confirm that everything works with the new package versions
+
+The following sections provide commands to perform steps 1-4 for each profile. These commands are intended to run in a terminal session. Commands prefixed with a dollar sign (`$`) indicate bash commands that should run in a bash interpreter, which is the default interpreter when you open a terminal session. Commands prefixed with a greater-than sign (`>`) indicate commands that should run in an R interpreter, which you open by running the command `R` in a bash interpreter.
+
+#### Default profile
+
+```
+$ rm -rf renv/library renv/staging
+$ R
+> renv::activate()
+> q()
+$ R
+> renv::install()
+> renv::snapshot()
+```
+
+#### Reporting profile
+
+```
+$ rm -rf renv/profiles/reporting/renv/library renv/profiles/reporting/renv/staging
+$ R
+> renv::activate(profile = "reporting")
+> q()
+$ R
+> renv::install()
+> renv::snapshot()
+```
+
+#### Dev profile
+
+```
+$ rm -rf renv/profiles/dev/renv/library renv/profiles/dev/renv/staging
+$ R
+> renv::activate(profile = "dev")
+> q()
+$ R
+> renv::install()
+> renv::snapshot()
+```
+
+Make sure to open a new R session and re-activate the default profile after you're done updating dependencies.
+
+```
+$ R
+renv::activate(profile = "default")
+```
 
 ## Troubleshooting
 

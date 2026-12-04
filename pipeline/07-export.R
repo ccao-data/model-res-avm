@@ -2,6 +2,13 @@
 # 1. Setup ---------------------------------------------------------------------
 #- - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - -
 
+# Set this to the base of the HomeVal staging URL, with no trailing slash.
+# We'll use this URL to populate the HomeVal link in the output workbooks.
+# We don't publish the staging URL in public code because we often deploy
+# provisional values to staging, and we don't want users to find the staging
+# app and assume the values are final
+HOMEVAL_STAGING_BASE_URL <- "https://example.com"
+
 # NOTE: See DESCRIPTION for library dependencies and R/setup.R for
 # variables used in each pipeline stage
 
@@ -17,13 +24,11 @@ suppressPackageStartupMessages({
   library(openxlsx)
   library(noctua)
   library(readr)
+  library(stringr)
 })
 
 # Establish Athena connection
-AWS_ATHENA_CONN_NOCTUA <- dbConnect(noctua::athena())
-
-
-
+AWS_ATHENA_CONN_NOCTUA <- dbConnect(noctua::athena(), rstudio_conn_tab = FALSE)
 
 
 #- - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - -
@@ -72,7 +77,7 @@ vacant_land <- dbGetQuery(
       uni.pin AS meta_pin,
       uni.class AS meta_class,
       uni.nbhd_code AS meta_nbhd_code,
-      uni.tax_municipality_name AS loc_cook_municipality_name,
+      uni.tax_municipality_name AS loc_tax_municipality_name,
       addr.prop_address_full AS loc_property_address,
       addr.prop_address_city_name As loc_property_city,
       addr.prop_address_state AS loc_property_state,
@@ -227,8 +232,6 @@ vacant_land_merged <- vacant_land_trans %>%
   )
 
 
-
-
 #- - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - -
 # 3. Pull Model Data -----------------------------------------------------------
 #- - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - -
@@ -263,7 +266,14 @@ assessment_card <- dbGetQuery(
   ")
 )
 
-
+# Pull assessable permit flag
+flag_assessable_permits <- dbGetQuery(
+  conn = AWS_ATHENA_CONN_NOCTUA, glue("
+  SELECT pin, has_recent_assessable_permit
+  FROM default.vw_pin_status
+  WHERE year = '{params$assessment$data_year}'
+  ")
+)
 
 
 #- - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - -
@@ -316,7 +326,7 @@ summarized_card_chars <- assessment_card %>%
     across(
       all_of(c(
         "char_air", "char_apts", "char_beds", "char_bsmt", "char_bsmt_fin",
-        "char_heat", "char_ncu"
+        "char_attic_type", "char_attic_fnsh", "char_heat", "char_ncu"
       )),
       ~ summarize_char(.x)
     ),
@@ -338,78 +348,15 @@ assessment_pin_w_land <- assessment_pin_w_card_chars %>%
   filter(!is.na(pred_pin_final_fmv_land)) %>%
   mutate(across(ends_with("_date"), as_date))
 
-if (comp_enable) {
-  message("Pulling comp data from Athena")
-  # We don't know how many comp_score_{x} columns there are, and selecting
-  # columns via wildcard in SQL is complicated, so just query everything and
-  # then select the necessary columns in R
-  comps <- dbGetQuery(
-    conn = AWS_ATHENA_CONN_NOCTUA, glue("
-    SELECT *
-    FROM model.comp
-    WHERE run_id = '{params$export$run_id}'
-    ")
-  ) %>%
-    mutate(
-      overall_comp_score = select(., starts_with("comp_score_")) %>%
-        rowMeans(na.rm = TRUE)
-    ) %>%
-    select(
-      pin, overall_comp_score,
-      comp_pin_1, comp_score_1, comp_pin_2, comp_score_2
-    )
-
-  # Merge comp data into assessment data. Start with single-card PINs, where
-  # the comps for the card are the same as the comps for the parcel
-  assessment_pin_single_card <- assessment_pin_w_land %>%
-    filter(meta_pin_num_cards == 1 | is.na(meta_pin_num_cards)) %>%
-    left_join(comps, by = join_by(meta_pin == pin))
-
-  # In cases where the PIN has multiple cards, choose the highest-performing
-  # comps across all cards as the top two. This is necessary because comps are
-  # defined at the card level and not the parcel level.
-  # To start, group the comps by PIN and select the comps with the top
-  # overall_score. This is ugly datatable code but it is much faster than the
-  # dplyr version using group_by and slice_max
-  comps_by_top_score <- comps[
-    comps[, .I[overall_comp_score == max(overall_comp_score)], by = pin]$V1
-  ] %>%
-    distinct()
-  # Next, join the PIN-level data to the top-scoring comps
-  assessment_pin_multicard <- assessment_pin_w_land %>%
-    filter(meta_pin_num_cards > 1) %>%
-    left_join(comps_by_top_score, by = join_by(meta_pin == pin))
-  # Finally, combine both single and multicard PINs
-  assessment_pin_merged <- bind_rows(
-    assessment_pin_single_card, assessment_pin_multicard
-  ) %>%
-    arrange(meta_pin)
-
-  # Query and filter training data to use as a comp detail view
-  training_data <- read_parquet(paths$input$training$local) %>%
-    filter(!ind_pin_is_multicard, !sv_is_outlier) %>%
-    group_by(meta_pin) %>%
-    filter(meta_sale_date == max(meta_sale_date)) %>%
-    ungroup()
-} else {
-  # Add NA columns for comps so that assessment_pin_merged has the same
-  # shape in both conditional branches
-  assessment_pin_merged <- assessment_pin_merged %>%
-    cbind(
-      tibble(
-        overall_comp_score = rep(NA, each = nrow(assessment_pin_merged)),
-        comp_pin_1 = rep(NA, each = nrow(assessment_pin_merged)),
-        comp_score_1 = rep(NA, each = nrow(assessment_pin_merged)),
-        comp_pin_2 = rep(NA, each = nrow(assessment_pin_merged)),
-        comp_score_2 = rep(NA, each = nrow(assessment_pin_merged)),
-      )
-    )
-  training_data <- tibble()
+# Make sure to set the homeval link to the correct link rather than the example
+# at the top of the script.
+if (identical(HOMEVAL_STAGING_BASE_URL, "https://example.com")) {
+  stop("HOMEVAL_STAGING_BASE_URL is still set to example.com.")
 }
 
 # Prep data with a few additional columns + put everything in the right
 # order for DR sheets
-assessment_pin_prepped <- assessment_pin_merged %>%
+assessment_pin_prepped <- assessment_pin_w_land %>%
   mutate(
     prior_near_land_rate = round(prior_near_land / char_land_sf, 2),
     prior_near_bldg_rate = round(prior_near_bldg / char_total_bldg_sf, 2),
@@ -419,12 +366,27 @@ assessment_pin_prepped <- assessment_pin_merged %>%
       ", ", loc_property_city, " ", loc_property_state,
       ", ", loc_property_zip
     ),
+    homeval_report = glue(
+      '=HYPERLINK("{HOMEVAL_STAGING_BASE_URL}/{year}/{meta_pin}.html")'
+    ),
     valuations_note = NA, # Empty notes field for Valuations to fill out
     sale_ratio = NA # Initialize as NA so we can fill out with a formula later
   ) %>%
+  # Add assessable permit flag
+  left_join(flag_assessable_permits, by = c("meta_pin" = "pin")) %>%
+  mutate(
+    flag_has_recent_assessable_permit =
+      as.numeric(has_recent_assessable_permit),
+    # Only keep outlier values when the sale is marked as an outlier
+    sale_recent_1_outlier_reason =
+      if_else(sale_recent_1_is_outlier, sale_recent_1_outlier_reason, ""),
+    sale_recent_2_outlier_reason =
+      if_else(sale_recent_2_is_outlier, sale_recent_2_outlier_reason, "")
+  ) %>%
+  # Select fields for output to workbook
   select(
     township_code, meta_pin, meta_class, meta_nbhd_code,
-    property_full_address, loc_cook_municipality_name, meta_complex_id,
+    property_full_address, loc_tax_municipality_name, meta_complex_id,
     meta_pin_num_cards, meta_tieback_key_pin, meta_tieback_proration_rate,
     prior_near_land, prior_near_bldg, prior_near_tot,
     prior_near_land_rate, prior_near_bldg_rate, prior_near_land_pct_total,
@@ -432,22 +394,19 @@ assessment_pin_prepped <- assessment_pin_merged %>%
     pred_pin_final_fmv_round, land_rate_per_sqft, pred_pin_land_rate_effective,
     pred_pin_bldg_rate_effective, pred_pin_land_pct_total,
     prior_near_yoy_change_nom, prior_near_yoy_change_pct,
-    sale_ratio, valuations_note,
-    sale_recent_1_date, sale_recent_1_price,
-    sale_recent_1_outlier_type, sale_recent_1_document_num,
-    sale_recent_2_date, sale_recent_2_price,
-    sale_recent_2_outlier_type, sale_recent_2_document_num,
-    char_yrblt, char_beds, char_ext_wall, char_bsmt, char_bsmt_fin, char_air,
-    char_heat, char_total_bldg_sf, char_type_resd, char_land_sf, char_apts,
-    char_ncu,
-    comp_pin_1, comp_score_1, comp_pin_2, comp_score_2, overall_comp_score,
-    flag_pin_is_prorated, flag_proration_sum_not_1,
-    flag_pin_is_multicard, flag_pin_is_multiland,
+    sale_ratio, valuations_note, sale_recent_1_date, sale_recent_1_price,
+    sale_recent_1_outlier_reason, sale_recent_1_document_num,
+    sale_recent_2_date, sale_recent_2_price, sale_recent_2_outlier_reason,
+    sale_recent_2_document_num, char_yrblt, char_beds, char_ext_wall, char_bsmt,
+    char_bsmt_fin, char_attic_type, char_attic_fnsh, char_air, char_heat,
+    char_total_bldg_sf, char_type_resd, char_land_sf, char_apts, char_ncu,
+    homeval_report, flag_pin_is_prorated, flag_proration_sum_not_1,
+    flag_proration_tieback_cycle, flag_pin_is_multicard, flag_pin_is_multiland,
     flag_land_gte_95_percentile, flag_bldg_gte_95_percentile,
-    flag_land_value_capped, flag_hie_num_expired,
+    flag_land_value_capped,
     flag_prior_near_to_pred_unchanged, flag_pred_initial_to_final_changed,
     flag_prior_near_yoy_inc_gt_50_pct, flag_prior_near_yoy_dec_gt_5_pct,
-    flag_char_missing_critical_value
+    flag_char_missing_critical_value, flag_has_recent_assessable_permit
   ) %>%
   arrange(township_code, meta_pin) %>%
   mutate(
@@ -473,8 +432,9 @@ assessment_card_prepped <- assessment_card %>%
   select(
     township_code, meta_pin, meta_card_num, char_class, meta_nbhd_code,
     meta_card_pct_total_fmv, pred_card_initial_fmv, pred_card_final_fmv,
-    char_yrblt, char_beds, char_ext_wall, char_bsmt, char_bsmt_fin, char_air,
-    char_heat, char_bldg_sf, char_type_resd, char_land_sf, char_apts, char_ncu
+    char_yrblt, char_beds, char_ext_wall, char_bsmt, char_bsmt_fin,
+    char_attic_type, char_attic_fnsh, char_air, char_heat, char_bldg_sf,
+    char_type_resd, char_land_sf, char_apts, char_ncu
   ) %>%
   mutate(
     meta_pin = glue(
@@ -488,11 +448,229 @@ assessment_card_prepped <- assessment_card %>%
   arrange(township_code, meta_pin, meta_card_num)
 
 
-
-
 #- - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - -
 # 5. Export Desk Review --------------------------------------------------------
 #- - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - -
+
+# Indices of all schema columns whose `cond` field equals `cond_name`
+cols_with_cond <- function(schema, cond_name) {
+  which(vapply(schema, function(x) identical(x$cond, cond_name), logical(1)))
+}
+
+# Indices of all schema columns marked hidden = TRUE
+cols_hidden <- function(schema) {
+  which(vapply(schema, function(x) isTRUE(x$hidden), logical(1)))
+}
+
+# Schema for the PIN Detail sheet. Each entry is a column written to the
+# sheet in order; column positions are derived via col_pos() at runtime,
+# so adding or removing a column only requires updating this list — all
+# formatting and formula references below are driven by it.
+pin_detail_schema <- list(
+  meta_pin = list(formula = TRUE, display_name = "PIN"),
+  meta_class = list(display_name = "Class"),
+  meta_nbhd_code = list(display_name = "Nbhd."),
+  property_full_address = list(display_name = "Street Address"),
+  loc_tax_municipality_name = list(display_name = "Municipality"),
+  meta_complex_id = list(display_name = "Townhome Complex ID"),
+  meta_pin_num_cards = list(display_name = "PIN Num. Cards"),
+  meta_tieback_key_pin = list(display_name = "Tieback Key PIN"),
+  meta_tieback_proration_rate = list(
+    style = "pct", display_name = "Tieback (Proration) Rate"
+  ),
+  prior_near_land = list(style = "price", display_name = "Land"),
+  prior_near_bldg = list(style = "price", display_name = "Building"),
+  prior_near_tot = list(style = "price", display_name = "Total"),
+  prior_near_land_rate = list(
+    style = "2digit_price", display_name = "Lnd. Rate S. F."
+  ),
+  prior_near_bldg_rate = list(
+    style = "2digit_price", display_name = "Bld. Rate S. F."
+  ),
+  prior_near_land_pct_total = list(
+    style = "pct", display_name = "Lnd. % of Total"
+  ),
+  pred_pin_final_fmv = list(
+    style = "price", display_name = "Before Rounding"
+  ),
+  pred_pin_final_fmv_land = list(style = "price", display_name = "Land"),
+  pred_pin_final_fmv_bldg = list(style = "price", display_name = "Building"),
+  pred_pin_final_fmv_round = list(
+    style = "price_highlight", display_name = "Total"
+  ),
+  land_rate_per_sqft = list(
+    style = "2digit_price", display_name = "Lnd. Rate Original"
+  ),
+  pred_pin_land_rate_effective = list(
+    style = "2digit_price", display_name = "Lnd. Rate Effective"
+  ),
+  pred_pin_bldg_rate_effective = list(
+    style = "2digit_price", display_name = "Bld. Rate S. F."
+  ),
+  pred_pin_land_pct_total = list(
+    style = "pct", display_name = "Lnd. % of Tot."
+  ),
+  prior_near_yoy_change_nom = list(
+    style = "price", display_name = "YoY ∆ $"
+  ),
+  prior_near_yoy_change_pct = list(
+    style = "pct", cond = "color_scale", display_name = "YoY ∆ %"
+  ),
+  sale_ratio = list(
+    formula = TRUE, style = "2digit_num", display_name = "Sale Ratio"
+  ),
+  valuations_note = list(display_name = "Valuations Notes"),
+  sale_recent_1_date = list(
+    cond = "sale_outlier_1", display_name = "Sale Date 1"
+  ),
+  sale_recent_1_price = list(
+    style = "price", cond = "sale_outlier_1", display_name = "Sale Amount 1"
+  ),
+  sale_recent_1_outlier_reason = list(
+    cond = "sale_outlier_1",
+    display_name = "Non-Arm's-Length Sale Flag 1"
+  ),
+  sale_recent_1_document_num = list(
+    cond = "sale_outlier_1", display_name = "Sale Doc. 1"
+  ),
+  sale_recent_2_date = list(
+    cond = "sale_outlier_2", display_name = "Sale Date 2"
+  ),
+  sale_recent_2_price = list(
+    style = "price", cond = "sale_outlier_2", display_name = "Sale Amount 2"
+  ),
+  sale_recent_2_outlier_reason = list(
+    cond = "sale_outlier_2",
+    display_name = "Non-Arm's-Length Sale Flag 2"
+  ),
+  sale_recent_2_document_num = list(
+    cond = "sale_outlier_2", display_name = "Sale Doc. 2"
+  ),
+  char_yrblt = list(display_name = "Year Built"),
+  char_beds = list(style = "right_align", display_name = "# Beds"),
+  char_ext_wall = list(display_name = "Ext. Wall"),
+  char_bsmt = list(display_name = "Bsmt. Type"),
+  char_bsmt_fin = list(display_name = "Bsmt. Finish"),
+  char_attic_type = list(display_name = "Attic Type"),
+  char_attic_fnsh = list(display_name = "Attic Finish"),
+  char_air = list(display_name = "Central Air"),
+  char_heat = list(display_name = "Heat"),
+  char_total_bldg_sf = list(
+    style = "comma", display_name = "Total Bld. S. F."
+  ),
+  char_type_resd = list(display_name = "Stories"),
+  char_land_sf = list(style = "comma", display_name = "Lnd. S. F."),
+  char_apts = list(style = "right_align", display_name = "# Res. Units"),
+  char_ncu = list(style = "right_align", display_name = "# Comm. Units"),
+  homeval_report = list(formula = TRUE, display_name = "Link"),
+  flag_pin_is_prorated = list(display_name = "Is Prorated"),
+  flag_proration_sum_not_1 = list(
+    display_name = "Proration Rates Don't Sum to 100%"
+  ),
+  flag_proration_tieback_cycle = list(
+    display_name = "Proration Tieback Cycle"
+  ),
+  flag_pin_is_multicard = list(display_name = "Multi-Card"),
+  flag_pin_is_multiland = list(display_name = "Multi-Land"),
+  flag_land_gte_95_percentile = list(display_name = "Lnd. >= 95% in Town"),
+  flag_bldg_gte_95_percentile = list(display_name = "Bld. >= 95% in Town"),
+  flag_land_value_capped = list(display_name = "Land Value Capped"),
+  flag_prior_near_to_pred_unchanged = list(
+    display_name = "Value Unchanged"
+  ),
+  flag_pred_initial_to_final_changed = list(
+    display_name = "Post-Modeling Change"
+  ),
+  flag_prior_near_yoy_inc_gt_50_pct = list(
+    display_name = "YoY Change >= 50%"
+  ),
+  flag_prior_near_yoy_dec_gt_5_pct = list(
+    display_name = "YoY Change <= -5%"
+  ),
+  flag_char_missing_critical_value = list(
+    display_name = "Critical Char. Missing"
+  ),
+  flag_has_recent_assessable_permit = list(
+    display_name = "Recent Assessable Permit"
+  ),
+  total_mv = list(
+    formula = TRUE, style = "price", hidden = TRUE, display_name = "Total MV"
+  ),
+  mv_difference = list(
+    formula = TRUE, style = "price", hidden = TRUE,
+    display_name = "MV Difference"
+  )
+)
+
+# Schema for the Card Detail sheet.
+card_detail_schema <- list(
+  meta_pin = list(formula = TRUE, display_name = "PIN"),
+  meta_card_num = list(display_name = "Card"),
+  char_class = list(display_name = "Class"),
+  meta_nbhd_code = list(display_name = "Nbhd."),
+  meta_card_pct_total_fmv = list(
+    style = "pct", display_name = "Card % Total (By Sqft)"
+  ),
+  pred_card_initial_fmv = list(
+    style = "price", display_name = "Card Initial FMV"
+  ),
+  pred_card_final_fmv = list(
+    style = "price", display_name = "Card Final FMV"
+  ),
+  char_yrblt = list(display_name = "Year Built"),
+  char_beds = list(display_name = "# Beds"),
+  char_ext_wall = list(display_name = "Ext. Wall"),
+  char_bsmt = list(display_name = "Bsmt. Type"),
+  char_bsmt_fin = list(display_name = "Bsmt. Finish"),
+  char_attic_type = list(display_name = "Attic Type"),
+  char_attic_fnsh = list(display_name = "Attic Finish"),
+  char_air = list(display_name = "Central Air"),
+  char_heat = list(display_name = "Heat"),
+  char_bldg_sf = list(
+    style = "comma", display_name = "Bld. S. F."
+  ),
+  char_type_resd = list(display_name = "Stories"),
+  char_land_sf = list(
+    style = "comma", display_name = "Lnd. S. F."
+  ),
+  char_apts = list(
+    style = "right_align", display_name = "# Res. Units"
+  ),
+  char_ncu = list(
+    style = "right_align", display_name = "# Comm. Units"
+  )
+)
+
+template_path <- here("misc", "desk_review_template.xlsx")
+validate_schema_vs_template(
+  pin_detail_schema, template_path, "PIN Detail",
+  header_row = 4
+)
+validate_schema_vs_template(
+  card_detail_schema, template_path, "Card Detail",
+  header_row = 4
+)
+
+# Formatting styles — defined once outside the per-town loop
+style_price <- createStyle(numFmt = "$#,##0")
+style_2digit_price <- createStyle(numFmt = "$#,##0.00")
+style_2digit_num <- createStyle(numFmt = "0.00")
+style_pct <- createStyle(numFmt = "PERCENTAGE")
+style_comma <- createStyle(numFmt = "COMMA")
+style_link <- createStyle(fontColour = "blue", textDecoration = "underline")
+style_right_align <- createStyle(halign = "right")
+style_price_highlight <- createStyle(fgFill = "#FFFFCC", numFmt = "$#,##0")
+
+# Named map from schema style tags to style objects
+wb_styles <- list(
+  price           = style_price,
+  price_highlight = style_price_highlight,
+  `2digit_price`  = style_2digit_price,
+  `2digit_num`    = style_2digit_num,
+  pct             = style_pct,
+  comma           = style_comma,
+  right_align     = style_right_align
+)
 
 # Write raw data to sheets for parcel details
 for (town in unique(assessment_pin_prepped$township_code)) {
@@ -501,167 +679,74 @@ for (town in unique(assessment_pin_prepped$township_code)) {
   # Filter overall data to specific township
   assessment_pin_filtered <- assessment_pin_prepped %>%
     filter(township_code == town) %>%
-    select(-township_code)
-
-  ## 5.1 Comp details ----------------------------------------------------------
-
-  # Filter the training data so that we only display sales that are referenced.
-  # First, get the indexes of every sale whose comp is referenced in
-  # the PIN-level details
-  training_pin_in_comps <- training_data$meta_pin %in% (
-    assessment_pin_filtered %>%
-      select(comp_pin_1, comp_pin_2) %>%
-      unlist()
-  )
-  # Next, filter the training data so only referenced sales are included.
-  # This is ugly but faster than the equivalent filter() operation
-  training_data_filtered <- training_data[training_pin_in_comps, ]
-  # Select only the columns that are needed for the comps detail view
-  training_data_selected <- training_data_filtered %>%
-    select(
-      meta_pin, meta_sale_price, meta_sale_date, char_class, meta_nbhd_code,
-      loc_property_address, char_yrblt, char_beds, char_ext_wall, char_bsmt,
-      char_bsmt_fin, char_air, char_heat, char_bldg_sf, char_type_resd,
-      char_land_sf, char_apts, char_ncu
-    ) %>%
-    ccao::vars_recode(code_type = "long") %>%
-    mutate(
-      char_apts = format_char_apts(char_apts),
-      char_ncu = ifelse(char_class == "212", char_ncu, NA)
-    )
-
-  # It seems like Excel can only handle between-sheet links if the linked
-  # sheet name has no spaces... Perhaps there's an undocumented workaround,
-  # but for now, use a sheet name with no spaces for the comp detail view
-  comp_sheet_name <- "Comparables"
-
-  # Get range of rows in the comp data + number of header rows
-  comp_row_range <- 5:(nrow(training_data_selected) + 6)
+    # This select statement aligns the card dataframe with the card schema
+    # total_mv and mv_difference are written separately
+    # via writeFormula below to populate the pivot table
+    select(all_of(setdiff(
+      names(pin_detail_schema),
+      c("total_mv", "mv_difference")
+    )))
 
   # Load the excel workbook template from file
   wb <- loadWorkbook(here("misc", "desk_review_template.xlsx"))
 
-  # Create formatting styles
-  style_price <- createStyle(numFmt = "$#,##0")
-  style_2digit_price <- createStyle(numFmt = "$#,##0.00")
-  style_2digit_num <- createStyle(numFmt = "0.00")
-  style_pct <- createStyle(numFmt = "PERCENTAGE")
-  style_comma <- createStyle(numFmt = "COMMA")
-  style_link <- createStyle(fontColour = "blue", textDecoration = "underline")
-  style_right_align <- createStyle(halign = "right")
 
-  # Add styles to comp sheet
-  addStyle(
-    wb, comp_sheet_name,
-    style = style_price,
-    rows = comp_row_range, cols = c(2), gridExpand = TRUE
-  )
-  addStyle(
-    wb, comp_sheet_name,
-    style = style_comma,
-    rows = comp_row_range, cols = c(14, 16), gridExpand = TRUE
-  )
-  addStyle(
-    wb, comp_sheet_name,
-    style = style_right_align,
-    rows = comp_row_range, cols = 17:18, gridExpand = TRUE
-  )
-  addFilter(wb, comp_sheet_name, 4, 1:18)
-
-  # Write comp data to workbook
-  writeData(
-    wb, comp_sheet_name, training_data_selected,
-    startCol = 1, startRow = 5, colNames = FALSE
-  )
-
-  # 5.2. PIN-Level -------------------------------------------------------------
-
-  # Update PIN-level data to link to comps detail sheet
-  training_data_ids <- training_data_filtered %>%
-    tibble::rowid_to_column("comp_detail_id") %>%
-    select(meta_pin, comp_detail_id)
-
-  assessment_pin_filtered <- assessment_pin_filtered %>%
-    left_join(training_data_ids, by = join_by(comp_pin_1 == meta_pin)) %>%
-    rename(comp_pin_1_coord = comp_detail_id) %>%
-    left_join(training_data_ids, by = join_by(comp_pin_2 == meta_pin)) %>%
-    rename(comp_pin_2_coord = comp_detail_id) %>%
-    mutate(
-      across(
-        matches("_coord"),
-        ~ ifelse(
-          is.na(.x),
-          NA,
-          getCellRefs(data.frame(row = .x + 4, column = 1))
-        )
-      )
-    ) %>%
-    mutate(
-      comp_pin_1 = ifelse(
-        is.na(comp_pin_1_coord),
-        NA,
-        glue::glue(
-          '=HYPERLINK(@CELL("address",{comp_sheet_name}!{comp_pin_1_coord}),',
-          '"{comp_pin_1}")'
-        )
-      ),
-      comp_pin_2 = ifelse(
-        is.na(comp_pin_2_coord),
-        NA,
-        glue::glue(
-          '=HYPERLINK(@CELL("address",{comp_sheet_name}!{comp_pin_2_coord}),',
-          '"{comp_pin_2}")'
-        )
-      )
-    ) %>%
-    select(-ends_with("_coord"))
+  # 5.1. PIN-Level -------------------------------------------------------------
 
   # Get range of rows in the PIN data + number of header rows
   num_head <- 6 # Number of header rows
   pin_row_range <- (num_head + 1):(nrow(assessment_pin_filtered) + num_head)
   pin_row_range_w_header <- c(num_head, pin_row_range)
-  pin_col_range <- 1:67 # Don't forget the two hidden rows at the end
+  pin_col_range <- seq_along(pin_detail_schema)
+
+  # Pre-compute column letters for formula strings and conditional formatting
+  # rules — derived from the schema so they update automatically when columns
+  # are added or removed
+  fmv_round_letter <- int2col(
+    col_pos(pin_detail_schema, "pred_pin_final_fmv_round")
+  )
+  prior_tot_letter <- int2col(col_pos(pin_detail_schema, "prior_near_tot"))
+  sale_1_price_letter <- int2col(
+    col_pos(pin_detail_schema, "sale_recent_1_price")
+  )
 
   assessment_pin_w_row_ids <- assessment_pin_filtered %>%
     tibble::rowid_to_column("row_id") %>%
     mutate(row_id = row_id + num_head)
 
-  # Calculate AVs so we can store them as separate, hidden columns for use
+  # Calculate MVs so we can store them as separate, hidden columns for use
   # in the neighborhood breakouts pivot table
-  assessment_pin_avs <- assessment_pin_w_row_ids %>%
+  assessment_pin_mvs <- assessment_pin_w_row_ids %>%
     mutate(
-      total_av = glue::glue("=S{row_id} * 0.1"),
-      av_difference = glue::glue("=(S{row_id} * 0.1) - (L{row_id} * 0.1)")
+      total_mv = glue("={fmv_round_letter}{row_id}"),
+      mv_difference = glue(
+        "=({fmv_round_letter}{row_id})",
+        " - ({prior_tot_letter}{row_id})"
+      )
     ) %>%
-    select(total_av, av_difference)
+    select(total_mv, mv_difference)
 
   # Calculate sales ratios, and use a formula so that they update dynamically
   # if the spreadsheet user updates the FMV
   assessment_pin_sale_ratios <- assessment_pin_w_row_ids %>%
     mutate(
-      sale_ratio = glue::glue(
-        '=IF(ISBLANK(AC{row_id}), "", S{row_id} / AC{row_id})'
+      sale_ratio = glue(
+        '=IF(ISBLANK({sale_1_price_letter}{row_id}), "",',
+        " {fmv_round_letter}{row_id}",
+        " / {sale_1_price_letter}{row_id})"
       )
     )
 
   # Mark AV fields and sales ratio fields as formulas, since these fields
   # compute values based on other fields
-  class(assessment_pin_avs$total_av) <- c(
-    class(assessment_pin_avs$total_av), "formula"
+  class(assessment_pin_mvs$total_mv) <- c(
+    class(assessment_pin_mvs$total_mv), "formula"
   )
-  class(assessment_pin_avs$av_difference) <- c(
-    class(assessment_pin_avs$av_difference), "formula"
+  class(assessment_pin_mvs$mv_difference) <- c(
+    class(assessment_pin_mvs$mv_difference), "formula"
   )
   class(assessment_pin_sale_ratios$sale_ratio) <- c(
     class(assessment_pin_sale_ratios$sale_ratio), "formula"
-  )
-
-  # Make comp PIN fields formulas so Excel understands the links
-  class(assessment_pin_filtered$comp_pin_1) <- c(
-    class(assessment_pin_filtered$comp_pin_1), "formula"
-  )
-  class(assessment_pin_filtered$comp_pin_2) <- c(
-    class(assessment_pin_filtered$comp_pin_2), "formula"
   )
 
   # Generate sheet and column headers
@@ -681,109 +766,68 @@ for (town in unique(assessment_pin_prepped$township_code)) {
     class(assessment_pin_filtered$meta_pin), "formula"
   )
 
-  # Add styles to PIN sheet
-  addStyle(
-    wb, pin_sheet_name,
-    style = style_price,
-    rows = pin_row_range,
-    cols = c(10:12, 16:18, 24, 29, 33, 66, 67), gridExpand = TRUE
-  )
-  addStyle(
-    wb, pin_sheet_name,
-    style = style_2digit_price,
-    rows = pin_row_range, cols = c(13:14, 20:22), gridExpand = TRUE
-  )
-  addStyle(
-    wb, pin_sheet_name,
-    style = style_2digit_num,
-    rows = pin_row_range, cols = c(26), gridExpand = TRUE
-  )
-  addStyle(
-    wb, pin_sheet_name,
-    style = style_pct,
-    rows = pin_row_range, cols = c(9, 15, 23, 25, 49, 51, 52), gridExpand = TRUE
-  )
-  addStyle(
-    wb, pin_sheet_name,
-    style = style_comma,
-    rows = pin_row_range, cols = c(43, 45), gridExpand = TRUE
-  )
-  addStyle(
-    wb, pin_sheet_name,
-    style = createStyle(fgFill = "#FFFFCC", numFmt = "$#,##0"),
-    rows = pin_row_range, cols = c(19), gridExpand = TRUE
-  )
-  addStyle(
-    wb, pin_sheet_name,
-    style = style_right_align,
-    rows = pin_row_range, cols = c(37, 46, 47), gridExpand = TRUE
-  )
-  # For some reason comp links do not get autoformatted as links, possibly
-  # due to Excel not parsing within-sheet links as hyperlinks for the purposes
-  # of styling
-  addStyle(
-    wb, pin_sheet_name,
-    style = style_link,
-    rows = pin_row_range, cols = c(48, 50), gridExpand = TRUE
-  )
-  addFilter(wb, pin_sheet_name, 6, pin_col_range)
+  # Apply cell styles driven by the schema — one addStyle call per style group
+  for (style_name in names(wb_styles)) {
+    style_cols <- cols_with_style(pin_detail_schema, style_name)
+    if (length(style_cols) == 0) next
+    addStyle(wb, pin_sheet_name,
+      style = wb_styles[[style_name]],
+      rows = pin_row_range, cols = style_cols, gridExpand = TRUE
+    )
+  }
+  addFilter(wb, pin_sheet_name, num_head, pin_col_range)
 
-  # Format comp score columns with a range of colors from low (red) to high
-  # (blue)
-  conditionalFormatting(
-    wb, pin_sheet_name,
-    cols = c(49, 51, 52),
-    rows = pin_row_range,
-    style = c("#F8696B", "#FFFFFF", "#00B0F0"),
-    rule = c(0, 0.5, 1),
-    type = "colourScale"
-  )
   # Format YoY % change column with a range of colors from low to high
   conditionalFormatting(
     wb, pin_sheet_name,
-    cols = c(25),
+    cols = col_pos(pin_detail_schema, "prior_near_yoy_change_pct"),
     rows = pin_row_range,
     style = c("#F8696B", "#FFFFFF", "#00B0F0"),
     rule = c(-1, 0, 1),
     type = "colourScale"
   )
-  # Format sale columns such that they are red if the sale has an outlier flag
-  conditionalFormatting(
-    wb, pin_sheet_name,
-    cols = 28:31,
-    rows = pin_row_range,
-    style = createStyle(bgFill = "#FF9999"),
-    rule = '$AD7!=""',
-    type = "expression"
-  )
-  # For some reason vector cols don't work with expressions, so we have
-  # to duplicate the conditional formatting for the sale outlier flag above
-  # to apply it to the second range of columns
-  conditionalFormatting(
-    wb, pin_sheet_name,
-    cols = 32:35,
-    rows = pin_row_range,
-    style = createStyle(bgFill = "#FF9999"),
-    rule = '$AH7!=""',
-    type = "expression"
-  )
+  # Format sale columns red when an outlier flag is present. Applied once per
+  # sale group, with the anchor cell derived from the schema.
+  for (sale_num in 1:2) {
+    reason_col <- col_pos(
+      pin_detail_schema,
+      paste0("sale_recent_", sale_num, "_outlier_reason")
+    )
+    outlier_rule <- paste0("$", int2col(reason_col), num_head + 1, '!=""')
+    conditionalFormatting(wb, pin_sheet_name,
+      cols = cols_with_cond(
+        pin_detail_schema, paste0("sale_outlier_", sale_num)
+      ),
+      rows = pin_row_range,
+      style = createStyle(bgFill = "#FF9999"),
+      rule = outlier_rule,
+      type = "expression"
+    )
+  }
 
   # Write PIN-level data to workbook
   writeData(
     wb, pin_sheet_name, assessment_pin_filtered,
-    startCol = 1, startRow = 7, colNames = FALSE
+    startCol = 1, startRow = num_head + 1, colNames = FALSE
   )
 
   # Write formulas and headers to workbook
   writeFormula(
     wb, pin_sheet_name,
     assessment_pin_filtered$meta_pin,
-    startRow = 7
+    startRow = num_head + 1
+  )
+  writeFormula(
+    wb, pin_sheet_name,
+    x = assessment_pin_filtered$homeval_report,
+    startCol = col_pos(pin_detail_schema, "homeval_report"),
+    startRow = num_head + 1
   )
   writeFormula(
     wb, pin_sheet_name,
     assessment_pin_sale_ratios$sale_ratio,
-    startCol = 26, startRow = 7
+    startCol = col_pos(pin_detail_schema, "sale_ratio"),
+    startRow = num_head + 1
   )
   writeData(
     wb, pin_sheet_name, tibble(sheet_header),
@@ -795,31 +839,35 @@ for (town in unique(assessment_pin_prepped$township_code)) {
   )
   writeData(
     wb, pin_sheet_name, tibble(comp_header),
-    startCol = 10, startRow = 5, colNames = FALSE
+    startCol = col_pos(pin_detail_schema, "prior_near_land"),
+    startRow = 5, colNames = FALSE
   )
   writeData(
     wb, pin_sheet_name, tibble(model_header),
-    startCol = 16, startRow = 5, colNames = FALSE
+    startCol = col_pos(pin_detail_schema, "pred_pin_final_fmv"),
+    startRow = 5, colNames = FALSE
   )
 
   # Write hidden formulas
   writeFormula(
     wb, pin_sheet_name,
-    assessment_pin_avs$total_av,
-    startCol = 66,
-    startRow = 7
+    assessment_pin_mvs$total_mv,
+    startCol = col_pos(pin_detail_schema, "total_mv"),
+    startRow = num_head + 1
   )
   writeFormula(
     wb, pin_sheet_name,
-    assessment_pin_avs$av_difference,
-    startCol = 67,
-    startRow = 7
+    assessment_pin_mvs$mv_difference,
+    startCol = col_pos(pin_detail_schema, "mv_difference"),
+    startRow = num_head + 1
   )
+  hidden_cols <- cols_hidden(pin_detail_schema)
   setColWidths(
     wb, pin_sheet_name,
-    c(66, 67),
-    widths = 1,
-    hidden = c(TRUE, TRUE), ignoreMergedCells = FALSE
+    hidden_cols,
+    widths = rep(1, length(hidden_cols)),
+    hidden = rep(TRUE, length(hidden_cols)),
+    ignoreMergedCells = FALSE
   )
 
   # Add a named range for the PIN-level data, which the template will use
@@ -831,12 +879,13 @@ for (town in unique(assessment_pin_prepped$township_code)) {
   )
 
 
-  # 5.3. Card-Level ------------------------------------------------------------
+  # 5.2. Card-Level ------------------------------------------------------------
 
   # Filter overall data to specific township
   assessment_card_filtered <- assessment_card_prepped %>%
     filter(township_code == town) %>%
-    select(-township_code)
+    # This select statement aligns the card dataframe with the card schema
+    select(all_of(names(card_detail_schema)))
 
   card_sheet_name <- "Card Detail"
   class(assessment_card_filtered$meta_pin) <- c(
@@ -844,49 +893,41 @@ for (town in unique(assessment_pin_prepped$township_code)) {
   )
 
   # Get range of rows in the card data + number of header rows
-  card_row_range <- 5:(nrow(assessment_card_filtered) + 6)
+  card_num_head <- 4
+  card_row_range <-
+    (card_num_head + 1):(nrow(assessment_card_filtered) + card_num_head)
+  card_col_range <- seq_along(card_detail_schema)
 
-  # Add styles to card sheet
-  addStyle(
-    wb, card_sheet_name,
-    style = style_price,
-    rows = card_row_range, cols = c(6:7), gridExpand = TRUE
-  )
-  addStyle(
-    wb, card_sheet_name,
-    style = style_pct,
-    rows = card_row_range, cols = c(5), gridExpand = TRUE
-  )
-  addStyle(
-    wb, card_sheet_name,
-    style = style_comma,
-    rows = card_row_range, cols = c(15, 17), gridExpand = TRUE
-  )
-  addStyle(
-    wb, card_sheet_name,
-    style = style_right_align,
-    rows = card_row_range, cols = c(18, 19), gridExpand = TRUE
-  )
-  addFilter(wb, card_sheet_name, 4, 1:19)
+  # Apply cell styles driven by the schema
+  for (style_name in names(wb_styles)) {
+    style_cols <- cols_with_style(card_detail_schema, style_name)
+    if (length(style_cols) == 0) next
+    addStyle(wb, card_sheet_name,
+      style = wb_styles[[style_name]],
+      rows = card_row_range, cols = style_cols, gridExpand = TRUE
+    )
+  }
+  addFilter(wb, card_sheet_name, card_num_head, card_col_range)
 
   # Write card-level data to workbook
   writeData(
     wb, card_sheet_name, assessment_card_filtered,
-    startCol = 1, startRow = 5, colNames = FALSE
+    startCol = 1, startRow = card_num_head + 1, colNames = FALSE
   )
 
   # Write formulas and headers to workbook
   writeFormula(
     wb, card_sheet_name,
     assessment_card_filtered$meta_pin,
-    startRow = 5
+    startRow = card_num_head + 1
   )
   writeData(
     wb, card_sheet_name, tibble(model_header),
-    startCol = 5, startRow = 3, colNames = FALSE
+    startCol = col_pos(card_detail_schema, "meta_card_pct_total_fmv"),
+    startRow = card_num_head - 1, colNames = FALSE
   )
 
-  # 5.4 Save output ------------------------------------------------------------
+  # 5.3. Save output -----------------------------------------------------------
 
   # Save workbook to file based on town name
   workbook_name <- glue(
@@ -915,8 +956,6 @@ for (town in unique(assessment_pin_prepped$township_code)) {
 #    then manually update the formatting by selecting
 #    PivotTable Fields > Values > {fieldname} > Value Field Settings... >
 #    Number Format.
-
-
 
 
 #- - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - -
@@ -962,8 +1001,6 @@ upload_data <- assessment_pin %>%
     CARD = meta_card_num,
     MV = pred_card_final_fmv_no_prorate
   )
-
-
 
 
 #- - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - -

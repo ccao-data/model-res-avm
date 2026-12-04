@@ -14,6 +14,7 @@ Depends:
     glue,
     hardhat,
     here,
+    igraph,
     knitr,
     parsnip,
     purrr,
