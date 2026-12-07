@@ -96,15 +96,19 @@ s3_data_download <- function(dvc_md5_assessment_data) {
 }
 
 
-create_leaflet_map <- function(dataset, legend_value, legend_title, order_scheme = "high",
-                               longitude = "loc_longitude", latitude = "loc_latitude",
+create_leaflet_map <- function(dataset, legend_value, legend_title,
+                               order_scheme = "high",
+                               longitude = "loc_longitude",
+                               latitude = "loc_latitude",
                                display_as_percent = FALSE) {
   # Filter neighborhoods that have at least one observation
   nbhd_borders <- nbhd %>%
     right_join(dataset, by = c("town_nbhd" = "meta_nbhd_code"))
   # Create the color palette based on order_scheme
   if (order_scheme == "low") {
-    pal <- colorNumeric(palette = "Reds", domain = dataset[[legend_value]], reverse = TRUE)
+    pal <- colorNumeric(
+      palette = "Reds", domain = dataset[[legend_value]], reverse = TRUE
+    )
   } else {
     pal <- colorNumeric(palette = "Reds", domain = dataset[[legend_value]])
   }
@@ -126,14 +130,18 @@ create_leaflet_map <- function(dataset, legend_value, legend_title, order_scheme
       popup = ~ {
         shap_values <- dataset %>%
           select(starts_with("target_feature_shap_")) %>%
-          summarise_all(~ ifelse(!is.na(.), sprintf("SHAP: %s", scales::dollar(.)), NA)) %>%
+          mutate(across(
+            everything(),
+            ~ ifelse(!is.na(.), sprintf("SHAP: %s", scales::dollar(.)), NA)
+          )) %>%
           apply(1, function(row) {
             paste(na.omit(row), collapse = "<br>")
           })
         paste(
           "Pin: ", meta_pin,
           ifelse(shap_values == "", "", paste0("<br>", shap_values)),
-          "<br>", "Relative SHAP: ", scales::percent(relative_shap, accuracy = 0.01),
+          "<br>", "Relative SHAP: ",
+          scales::percent(relative_shap, accuracy = 0.01),
           "<br>", "Feature: ", sprintf("%.2f", get(params$added_feature)),
           "<br>", "New FMV: ", pred_pin_final_fmv_new,
           "<br>", "Comparison FMV: ", pred_pin_final_fmv_comp,

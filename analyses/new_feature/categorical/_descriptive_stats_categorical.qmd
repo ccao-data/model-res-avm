@@ -7,25 +7,32 @@
 ::: {.panel-tabset}
 
 ```{r _descriptive_stats_categorical_descriptive_setup}
-create_category_percentages <- function(data, target_feature, group_by_column = NULL) {
+create_category_percentages <- function(data, target_feature,
+                                        group_by_column = NULL) {
   target_feature <- sym(target_feature)
-  group_vars <- if (!is.null(group_by_column)) {
-    list(sym(group_by_column), target_feature)
+  outer_group <- if (!is.null(group_by_column)) {
+    list(sym(group_by_column))
   } else {
-    list(target_feature)
+    list()
   }
-  
+  group_vars <- c(outer_group, list(target_feature))
+  join_cols <- if (!is.null(group_by_column)) group_by_column else character(0)
+
   # Calculate percentages
   category_percentages <- data %>%
     group_by(!!!group_vars) %>%
     count() %>%
-    group_by(!!!if (!is.null(group_by_column)) list(sym(group_by_column)) else list()) %>%
+    group_by(!!!outer_group) %>%
     mutate(percentage = percent(n / sum(n), accuracy = 0.01)) %>%
     select(!!!group_vars, percentage) %>%
-    pivot_wider(names_from = !!target_feature, values_from = percentage, values_fill = list(percentage = percent(0)))
-  
+    pivot_wider(
+      names_from = !!target_feature,
+      values_from = percentage,
+      values_fill = list(percentage = percent(0))
+    )
+
   mode_column <- data %>%
-    group_by(!!!if (!is.null(group_by_column)) list(sym(group_by_column)) else list()) %>%
+    group_by(!!!outer_group) %>%
     summarize(
       mode_value = !!target_feature %>%
         as.character() %>% # Ensure compatibility for factor levels
@@ -34,13 +41,13 @@ create_category_percentages <- function(data, target_feature, group_by_column = 
         },
       .groups = "drop"
     )
-  
+
   # Join the mode column to the category_percentages data
   category_percentages <- category_percentages %>%
-    left_join(mode_column, by = if (!is.null(group_by_column)) group_by_column else character(0)) %>%
+    left_join(mode_column, by = join_cols) %>%
     mutate(mode = as.character(mode_value)) %>%
     select(-mode_value)
-  
+
   # Render the result as a datatable
   datatable(category_percentages,
     options = list(
@@ -52,24 +59,34 @@ create_category_percentages <- function(data, target_feature, group_by_column = 
     rownames = FALSE
   )
 }
-
 ```
 
 ### Overall
 
 ```{r _descriptive_stats_categorical_mean_median}
-create_category_percentages(pin_individual, target_feature = {{ target_feature_value }})
+create_category_percentages(
+  pin_individual,
+  target_feature = {{ target_feature_value }}
+)
 ```
 
 ### Township
 ```{r _descriptive_stats_categorical_mean_median_township}
-create_category_percentages(pin_individual, target_feature = {{ target_feature_value }}, group_by_column = "meta_township_name")
+create_category_percentages(
+  pin_individual,
+  target_feature = {{ target_feature_value }},
+  group_by_column = "meta_township_name"
+)
 ```
 
 ### Neighborhood
 
 ```{r _descriptive_stats_categorical_mean_median_neighborhood}
-create_category_percentages(pin_individual, target_feature = {{ target_feature_value }}, group_by_column = "meta_nbhd_code")
+create_category_percentages(
+  pin_individual,
+  target_feature = {{ target_feature_value }},
+  group_by_column = "meta_nbhd_code"
+)
 ```
 :::
 
