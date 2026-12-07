@@ -185,7 +185,6 @@ model:
       - "meta_township_code"
       - "meta_nbhd_code"
       - "meta_sale_count_past_n_years"
-      - "meta_sale_years_since_last_sale"
       - "char_yrblt"
       - "char_air"
       - "char_apts"
