@@ -15,7 +15,7 @@ run_type: "baseline"
 
 # Note included with each run. Use this to summarize what changed about the run
 # or add context
-run_note: Potential residential baseline with SHAP values, revert DVC path
+run_note: Test reporting exp back transform on subset
 
 toggle:
   # Should the train stage run full cross-validation? Otherwise, the model
