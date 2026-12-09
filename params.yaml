@@ -15,7 +15,7 @@ run_type: "baseline"
 
 # Note included with each run. Use this to summarize what changed about the run
 # or add context
-run_note: Test reporting exp back transform on subset
+run_note: Potential residential baseline with SHAP values, revert DVC path
 
 toggle:
   # Should the train stage run full cross-validation? Otherwise, the model
@@ -96,7 +96,7 @@ input:
   # by year, township, and class to maintain representation across categories
   subset:
     # Whether to use a subset of the training data instead of the full dataset
-    enable: true
+    enable: false
 
     # Fraction of the training data to keep (between 0 and 1)
     fraction: 0.25
