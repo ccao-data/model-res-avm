@@ -5,20 +5,20 @@ stages:
     deps:
     - path: pipeline/00-ingest.R
       hash: md5
-      md5: 80d67f24ce1ad23e12c69cae2564abea
-      size: 27959
+      md5: 77704523aef9954edb992c2cf9aff26b
+      size: 28619
     params:
       params.yaml:
         assessment:
-          year: '2026'
-          date: '2026-01-01'
-          triad: south
+          year: '2027'
+          date: '2027-01-01'
+          triad: city
           group: residential
-          data_year: '2025'
-          working_year: '2026'
+          data_year: '2026'
+          working_year: '2027'
         input:
-          min_sale_year: '2017'
-          max_sale_year: '2025'
+          min_sale_year: '2018'
+          max_sale_year: '2026'
           n_years_prior: 4
           complex:
             match_exact:
@@ -40,28 +40,28 @@ stages:
     outs:
     - path: input/assessment_data.parquet
       hash: md5
-      md5: 31f730d5263a7880b20eff00fb25a31b
-      size: 426607112
+      md5: c3b97cfdd7e8f4b4304190f3f99f9300
+      size: 80808061
     - path: input/char_data.parquet
       hash: md5
-      md5: 470b67428a2dca931801ca0ff182a1da
-      size: 849615884
+      md5: f1950eb7a50cf3e653b4542210e43d98
+      size: 514696122
     - path: input/complex_id_data.parquet
       hash: md5
-      md5: 8e734c1f06e816bbc9b29613df995f63
-      size: 711425
+      md5: fa736a1794e608eb33eb7f3d3dc91734
+      size: 662044
     - path: input/hie_data.parquet
       hash: md5
-      md5: 03f49668f38e807dd00e0c22e54804e4
-      size: 1912250
+      md5: 9b1e44f2fa80c3ec07aba40db5f124f8
+      size: 1926603
     - path: input/land_nbhd_rate_data.parquet
       hash: md5
-      md5: b4cfaf3d4a35c250990752024a88f3bb
-      size: 5709
+      md5: 52dff40a46773ea6b6247e2948327135
+      size: 5842
     - path: input/training_data.parquet
       hash: md5
-      md5: 21f7994c27664793860a6cfcc505ad95
-      size: 199164113
+      md5: 801f2b0f2ebc31d65247876911b7f56d
+      size: 181675534
   train:
     cmd: Rscript pipeline/01-train.R
     deps:
@@ -594,7 +594,8 @@ stages:
       hash: md5
       md5: 9c7eb257d31095ef6f3cf948d227dce6
       size: 18684143
-    - path: output/performance_quantile/model_performance_quantile_assessment.parquet
+    - path: 
+        output/performance_quantile/model_performance_quantile_assessment.parquet
       hash: md5
       md5: 51bdbcc043bf684c908d5b7f79147ad5
       size: 1031030
@@ -606,7 +607,8 @@ stages:
       hash: md5
       md5: 88c0f04428fcba25ee86b330ee8308c3
       size: 13073950
-    - path: output/performance_quantile/model_performance_quantile_train_linear.parquet
+    - path: 
+        output/performance_quantile/model_performance_quantile_train_linear.parquet
       hash: md5
       md5: e5aadc02ba45ec4806df9187069759ff
       size: 13069359
@@ -1045,7 +1047,8 @@ stages:
           - loc_school_elementary_district_geoid
           - loc_school_secondary_district_geoid
           - loc_school_unified_district_geoid
-        run_note: Potential residential baseline with SHAP values, revert DVC path
+        run_note: Potential residential baseline with SHAP values, revert DVC 
+          path
         toggle:
           cv_enable: false
           shap_enable: false
@@ -1161,7 +1164,8 @@ stages:
       hash: md5
       md5: 9c7eb257d31095ef6f3cf948d227dce6
       size: 18684143
-    - path: output/performance_quantile/model_performance_quantile_assessment.parquet
+    - path: 
+        output/performance_quantile/model_performance_quantile_assessment.parquet
       hash: md5
       md5: 51bdbcc043bf684c908d5b7f79147ad5
       size: 1031030
@@ -1173,7 +1177,8 @@ stages:
       hash: md5
       md5: 88c0f04428fcba25ee86b330ee8308c3
       size: 13073950
-    - path: output/performance_quantile/model_performance_quantile_train_linear.parquet
+    - path: 
+        output/performance_quantile/model_performance_quantile_train_linear.parquet
       hash: md5
       md5: e5aadc02ba45ec4806df9187069759ff
       size: 13069359
