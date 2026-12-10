@@ -210,7 +210,7 @@ land_nbhd_rate_data <- dbGetQuery(
   conn = AWS_ATHENA_CONN_NOCTUA, glue("
   SELECT *
   FROM ccao.land_nbhd_rate
-  WHERE year = '{2026}'
+  WHERE year = '{params$assessment$year}'
   ")
 )
 tictoc::toc()
