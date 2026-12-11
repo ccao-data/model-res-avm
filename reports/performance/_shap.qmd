@@ -7,7 +7,43 @@ source("../_setup.R")
 SHAP values are a way to explain the importance of specific features within the model.
 They represent both the direction and magnitude of a feature's impact on an individual
 property's predicted value. Summed together, the SHAP values of all features for a given
-property should equal the difference between the predicted value and the baseline value.
+property should equal the difference between the predicted value and the baseline value,
+measured on the scale the model was trained on.
+
+```{r _shap_log_scale}
+# SHAP values are on the same scale as the model's target. When the sale price
+# is logged before fitting they are in log units rather than dollars, and we
+# can't exponentiate them back to dollars the way we do with predictions,
+# since they would then multiply rather than sum to the predicted value
+shap_is_logged <- isTRUE(metadata$log_transform_enable)
+
+# Format SHAP values as dollars when the model is trained on raw sale prices
+# and as plain numbers when it is trained on logged sale prices
+shap_format <- function(x, accuracy_dollar = NULL, accuracy_log = NULL) {
+  if (shap_is_logged) {
+    scales::number(x, accuracy = accuracy_log)
+  } else {
+    scales::dollar(x, accuracy = accuracy_dollar)
+  }
+}
+```
+
+```{r _shap_log_scale_warning, results='asis'}
+if (shap_is_logged) {
+  cat(paste0(
+    "\n\n::: {.callout-warning}\n",
+    "## SHAP values are in log units, not dollars\n\n",
+    "This model was trained on logged sale prices, so every SHAP value in ",
+    "this section is in log units. Summed together with the baseline value, ",
+    "the SHAP values for a property equal the log of its predicted value.\n\n",
+    "As a rule of thumb, a small SHAP value is close to a percent change in ",
+    "predicted value: 0.05 raises the prediction by about 5%, and -0.05 ",
+    "lowers it by about 5%. The exact change is `exp(SHAP) - 1`, so the rule ",
+    "of thumb drifts for larger values (0.25 is a 28% increase).\n",
+    ":::\n\n"
+  ))
+}
+```
 
 ## Overall Feature Importance
 
@@ -76,7 +112,7 @@ shapviz::shapviz(
   ) +
   labs(x = "Mean Abs. SHAP Value") +
   scale_x_continuous(
-    labels = scales::dollar,
+    labels = shap_format,
     expand = expansion(mult = c(0, 0.1))
   ) +
   theme_minimal() +
@@ -102,7 +138,10 @@ shap_df_imp_overall <- shap_df_filtered_long %>%
   relocate(`Rel. Imp.`, .after = feature) %>%
   arrange(desc(`Mean Abs.`)) %>%
   mutate(
-    across(`Mean Abs.`:`Max.`, ~ scales::dollar(.x, accuracy = 0.01)),
+    across(
+      `Mean Abs.`:`Max.`,
+      ~ shap_format(.x, accuracy_dollar = 0.01, accuracy_log = 0.0001)
+    ),
     `Rel. Imp.` = scales::percent(`Rel. Imp.`, accuracy = 0.01)
   ) %>%
   rename(Feature = feature)
@@ -144,7 +183,7 @@ for (township in shap_townships_list) {
       ) +
       labs(x = "Mean Abs. SHAP Value") +
       scale_x_continuous(
-        labels = scales::dollar,
+        labels = shap_format,
         expand = expansion(mult = c(0, 0.1))
       ) +
       theme_minimal() +
@@ -181,7 +220,10 @@ shap_df_filtered_long %>%
   relocate(`Rel. Imp.`, .after = feature) %>%
   arrange(township_code, desc(`Mean Abs.`)) %>%
   mutate(
-    across(`Mean Abs.`:`Max.`, ~ scales::dollar(.x, accuracy = 0.01)),
+    across(
+      `Mean Abs.`:`Max.`,
+      ~ shap_format(.x, accuracy_dollar = 0.01, accuracy_log = 0.0001)
+    ),
     `Rel. Imp.` = scales::percent(`Rel. Imp.`, accuracy = 0.01)
   ) %>%
   rename(Township = township_code, Feature = feature) %>%
@@ -269,7 +311,12 @@ add_column_layer <- function(map, df, column_name) {
     fillOpacity = 0.7,
     group = column_name,
     label = ~ paste0(
-      column_name, ": ", dollar(df[[mean_shap_col]], accuracy = 1),
+      column_name, ": ",
+      shap_format(
+        df[[mean_shap_col]],
+        accuracy_dollar = 1,
+        accuracy_log = 0.001
+      ),
       " (", percent(df[[rel_imp_col]], accuracy = 0.01), ")"
     ),
     labelOptions = labelOptions(
