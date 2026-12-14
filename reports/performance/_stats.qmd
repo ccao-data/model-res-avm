@@ -100,8 +100,28 @@ stats_logit_fit <- glm(stats_logit_fmla,
 
 stats_logit_sample_size <- stats_logit_fit$df.null
 
-stats_county_logit <- stats_logit_fit %>%
-  broom::tidy() %>%
+stats_logit_tidy <- broom::tidy(stats_logit_fit)
+
+# Assign each coefficient to the variable it came from so that rows can be
+# grouped dynamically (factor levels vary year to year, so hard-coded row
+# indices break). Numeric predictors are left ungrouped, except ACS5 vars
+stats_logit_keys <- gsub(" |-", "_", stats_logit_vars)
+stats_logit_groups <- vapply(stats_logit_tidy$term, function(t) {
+  if (startsWith(t, "ACS5")) {
+    return("ACS5")
+  }
+  if (t %in% stats_logit_keys) {
+    return(NA_character_)
+  }
+  match <- startsWith(t, stats_logit_keys)
+  if (!any(match)) {
+    return(NA_character_)
+  }
+  candidates <- stats_logit_vars[match]
+  candidates[which.max(nchar(candidates))]
+}, character(1), USE.NAMES = FALSE)
+
+stats_county_logit <- stats_logit_tidy %>%
   mutate(
     p.value = paste0(scales::pvalue(p.value), (stars.pval(p.value))),
     term = gsub(
@@ -132,26 +152,19 @@ stats_county_logit <- stats_logit_fit %>%
   kable_styling("striped",
     fixed_thead = TRUE,
     html_font = "Consolas"
-  ) %>%
-  pack_rows("Type of Residence", 12, 20) %>%
-  pack_rows("Cathedral Ceiling", 21, 22) %>%
-  pack_rows("Attic Finish", 23, 25) %>%
-  pack_rows("Garage 1 Attached", 26, 27) %>%
-  pack_rows("Garage 1 Area Included", 28, 29) %>%
-  pack_rows("Garage 1 Size", 30, 37) %>%
-  pack_rows("Garage 1 Ext. Wall Material", 38, 41) %>%
-  pack_rows("Attic Type", 42, 44) %>%
-  pack_rows("Basement Type", 45, 48) %>%
-  pack_rows("Exterior Wall Material", 49, 52) %>%
-  pack_rows("Central Heating", 53, 56) %>%
-  pack_rows("Basement Finish", 57, 59) %>%
-  pack_rows("Roof Material", 60, 65) %>%
-  pack_rows("Class", 66, 81) %>%
-  pack_rows("Porch", 82, 83) %>%
-  pack_rows("Central Air Conditioning", 84, 85) %>%
-  pack_rows("Design Plan", 86, 87) %>%
-  pack_rows("Recent Renovation", 88, 88) %>%
-  pack_rows("ACS5", 89, 94)
+  )
+
+stats_logit_runs <- rle(stats_logit_groups)
+stats_logit_ends <- cumsum(stats_logit_runs$lengths)
+stats_logit_starts <- stats_logit_ends - stats_logit_runs$lengths + 1
+for (i in which(!is.na(stats_logit_runs$values))) {
+  stats_county_logit <- stats_county_logit %>%
+    pack_rows(
+      stats_logit_runs$values[i],
+      stats_logit_starts[i],
+      stats_logit_ends[i]
+    )
+}
 ```
 
 ```{r _stats_county_regression}
