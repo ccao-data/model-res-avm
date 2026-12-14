@@ -36,10 +36,12 @@ if (shap_is_logged) {
     "This model was trained on logged sale prices, so every SHAP value in ",
     "this section is in log units. Summed together with the baseline value, ",
     "the SHAP values for a property equal the log of its predicted value.\n\n",
-    "As a rule of thumb, a small SHAP value is close to a percent change in ",
-    "predicted value: 0.05 raises the prediction by about 5%, and -0.05 ",
-    "lowers it by about 5%. The exact change is `exp(SHAP) - 1`, so the rule ",
-    "of thumb drifts for larger values (0.25 is a 28% increase).\n",
+    "SHAP values between about -0.1 and 0.1 are approximately equal to ",
+    "percent changes in predicted value: 0.05 raises the prediction by ",
+    "roughly 5% (5.1% exactly), and -0.05 lowers it by roughly 5% (4.9% ",
+    "exactly). The approximation gets worse as values move away from zero, ",
+    "so outside that range use the exact change, `exp(SHAP) - 1`: for ",
+    "example, a SHAP value of 0.25 is a 28% increase.\n",
     ":::\n\n"
   ))
 }
