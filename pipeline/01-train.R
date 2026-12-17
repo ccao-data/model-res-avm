@@ -157,9 +157,10 @@ lgbm_model <- parsnip::boost_tree(
     verbose = params$model$verbose,
 
     # Set the objective function. This is what lightgbm will try to minimize.
-    # When set to "mse_cov", lightsnip swaps in a custom MSE + rho*Cov(r,y)^2
-    # objective and uses `mse_cov_rho` (below) as the penalty weight. For
-    # standard LightGBM objectives the rho value is silently ignored.
+    # The mse_cov objective adds half rho times the squared covariance
+    # between residuals and log-price labels to MSE.
+    # mse_cov_surrogate: weighted MSE, weight 1 + rho * (y - mean(y))^2.
+    # Both use mse_cov_rho; standard objectives ignore it.
     objective = params$model$objective,
     mse_cov_rho = params$model$parameter$mse_cov_rho,
 
