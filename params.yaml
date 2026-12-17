@@ -157,7 +157,7 @@ model:
   # "mse_cov_surrogate" uses weighted MSE, with weight
   # 1 + rho * (y - mean(y))^2. Both use log prices and mse_cov_rho below.
   # See: https://lightgbm.readthedocs.io/en/latest/Parameters.html#objective
-  objective: "mse_cov"
+  objective: "mse_cov_surrogate"
 
   # Log-transform `meta_sale_price` before fitting LightGBM; predictions are
   # exp()-scaled back to dollars. The linear baseline always uses log(price).
@@ -329,7 +329,7 @@ model:
     # Penalty weight (rho) for mse_cov and mse_cov_surrogate.
     # 0 recovers plain MSE; ignored by standard LightGBM objectives.
     # Select rho separately for each objective using development data.
-    mse_cov_rho: 1
+    mse_cov_rho: 0.4
 
   hyperparameter:
     # Default set of hyperparameters to use if CV is not enabled

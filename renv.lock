@@ -1125,8 +1125,8 @@
       "RemoteHost": "api.github.com",
       "RemoteUsername": "ccao-data",
       "RemoteRepo": "lightsnip",
-      "RemoteRef": "master",
-      "RemoteSha": "37d35a27342707029a5e1b74cc9d209f3210d6f7",
+      "RemoteRef": "mwagner/test-surrogate-penalty",
+      "RemoteSha": "01a14b5bd603c57db18217986096fe905a59e1dc",
       "Requirements": [
         "butcher",
         "dials",
