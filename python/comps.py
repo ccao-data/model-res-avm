@@ -1,5 +1,3 @@
-import typing
-
 import numba as nb
 import numpy as np
 import pandas as pd
@@ -11,7 +9,7 @@ def get_comps(
     weights: np.ndarray,
     num_comps: int = 5,
     num_chunks: int = 10,
-) -> typing.Tuple[pd.DataFrame, pd.DataFrame]:
+) -> tuple[pd.DataFrame, pd.DataFrame]:
     """
     Fast algorithm to get the top `num_comps` comps from a dataframe of
     lightgbm leaf node assignments (`observation_df`) compared to a second
@@ -161,7 +159,7 @@ def _get_top_n_comps(
     comparison_leaf_node_matrix: np.ndarray,
     weights_matrix: np.ndarray,
     num_comps: int,
-) -> typing.Tuple[np.ndarray, np.ndarray]:
+) -> tuple[np.ndarray, np.ndarray]:
     """Helper function that takes matrices of leaf node assignments for
     observations in a tree model, a matrix of weights for each obs/tree, and an
     integer `num_comps`, and returns a matrix where each observation is scored
@@ -219,9 +217,7 @@ def _get_top_n_comps(
 
 
 @nb.njit(fastmath=True)
-def insert_at_idx_and_shift(
-    arr: np.ndarray, elem: typing.Union[int, float], idx: int
-) -> np.ndarray:
+def insert_at_idx_and_shift(arr: np.ndarray, elem: float, idx: int) -> np.ndarray:
     """Helper function to insert an element `elem` into a sorted numpy array `arr`
     at a given index `idx` and shift the subsequent elements down one index."""
     if len(arr) == 0 or idx >= len(arr):
