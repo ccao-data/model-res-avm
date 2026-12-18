@@ -1,8 +1,7 @@
+import comps as comps_module
 import numpy as np
 import pandas as pd
 import pytest as pt
-
-import comps as comps_module
 
 
 @pt.mark.parametrize(
