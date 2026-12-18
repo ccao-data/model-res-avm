@@ -2,7 +2,7 @@
 # R specific hooks: https://github.com/lorenzwalthert/precommit
 repos:
   - repo: https://github.com/lorenzwalthert/precommit
-    rev: v0.4.3.9030
+    rev: c58a343b652b5fe6b8723907e82eb0546025fb86 # v0.4.3.9035
     hooks:
       - id: style-files
         args: [--style_pkg=styler, --style_fun=tidyverse_style]
@@ -14,7 +14,7 @@ repos:
       - id: no-browser-statement
       - id: no-debug-statement
   - repo: https://github.com/pre-commit/pre-commit-hooks
-    rev: v6.0.0
+    rev: 3e8a8703264a2f4a69428a0aa4dcb512790b2c8c # v6.0.0
     hooks:
       - id: check-added-large-files
         args: ['--maxkb=200']
@@ -35,11 +35,11 @@ repos:
         additional_dependencies:
           - yaml
   - repo: https://github.com/astral-sh/ruff-pre-commit
-    rev: v0.15.22
+    rev: v0.17.8 # Immutable
     hooks:
       # Python linter. Ruff recommends running this before the formatter to
       # avoid conflicts when using the --fix flag
-      - id: ruff
+      - id: ruff-check
         args:
           - --fix
         files: ^python/
