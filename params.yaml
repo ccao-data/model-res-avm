@@ -157,11 +157,11 @@ model:
   # objective (a soft vertical-equity penalty); when used, set
   # `model.parameter.mse_cov_rho` below to control the penalty weight.
   # See: https://lightgbm.readthedocs.io/en/latest/Parameters.html#objective
-  objective: "mse_cov"
+  objective: "rmse"
 
   # Log-transform `meta_sale_price` before fitting LightGBM; predictions are
   # exp()-scaled back to dollars. The linear baseline always uses log(price).
-  log_sale_price: true
+  log_sale_price: false
 
   # Parameters related to model determinism. Current settings should force
   # the same output every time if the same hyperparameters are used
