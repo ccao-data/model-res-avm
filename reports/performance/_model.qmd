@@ -91,10 +91,10 @@ model_township_stats_df <- model_performance_test_merged %>%
   select(
     stage,
     township_name,
-    cod, prd, prb, mki,
+    cod, prd, prb, mki, vei,
     median_ratio,
     rmse, mdape, r_squared,
-    cod_met, prd_met, prb_met, mki_met
+    cod_met, prd_met, prb_met, mki_met, vei_met
   ) %>%
   mutate(
     ratio_met = between(median_ratio, 0.95, 1.05),
@@ -113,6 +113,7 @@ generate_model_township_stats <- function(df) {
         th("PRD"),
         th("PRB"),
         th("MKI"),
+        th("VEI"),
         th("Med. Ratio"),
         th("RMSE"),
         th("MdAPE"),
@@ -137,7 +138,10 @@ generate_model_township_stats <- function(df) {
         columnDefs = list(
           list(
             visible = FALSE,
-            targets = c("cod_met", "prd_met", "prb_met", "mki_met", "ratio_met")
+            targets = c(
+              "cod_met", "prd_met", "prb_met", "mki_met", "vei_met",
+              "ratio_met"
+            )
           ),
           list(
             className = "dt-right",
@@ -147,12 +151,14 @@ generate_model_township_stats <- function(df) {
       )
     ) %>%
     formatRound(
-      c("cod", "prd", "prb", "mki", "median_ratio", "r_squared"),
+      c("cod", "prd", "prb", "mki", "vei", "median_ratio", "r_squared"),
       digits = 2
     ) %>%
     formatStyle(
-      columns = c("cod", "prd", "prb", "mki", "median_ratio"),
-      valueColumns = c("cod_met", "prd_met", "prb_met", "mki_met", "ratio_met"),
+      columns = c("cod", "prd", "prb", "mki", "vei", "median_ratio"),
+      valueColumns = c(
+        "cod_met", "prd_met", "prb_met", "mki_met", "vei_met", "ratio_met"
+      ),
       backgroundColor = styleEqual(
         c(0, 1),
         c("transparent", plot_colors$met)
@@ -164,7 +170,7 @@ generate_model_township_stats <- function(df) {
 ## Topline Statistics
 
 IAAO and machine learning standard performance statistics for townships within the ```r metadata$assessment_triad``` triad.
-Statistics highlighted in <span style="background-color:#d3f2c2">green</span> meet the IAAO standard. Note that median absolute percentage error (`MdAPE`) is how most private sector AVMs measure performance.
+Statistics highlighted in <span style="background-color:#d3f2c2">green</span> meet the IAAO standard. A `VEI` outside the standard range of -10 to 10 is still considered to meet the standard if its 90% confidence interval overlaps that range. Note that median absolute percentage error (`MdAPE`) is how most private sector AVMs measure performance.
 
 ::: {.panel-tabset}
 
@@ -195,9 +201,9 @@ model_township_stats_assessment_df <- model_performance_assessment %>%
   ) %>%
   mutate(township_name = ccao::town_convert(geography_id)) %>%
   select(
-    township_name, cod, prd, prb, mki, median_ratio,
+    township_name, cod, prd, prb, mki, vei, median_ratio,
     rmse, mdape, r_squared,
-    cod_met, prd_met, prb_met, mki_met
+    cod_met, prd_met, prb_met, mki_met, vei_met
   ) %>%
   mutate(
     ratio_met = between(median_ratio, 0.95, 1.05),
