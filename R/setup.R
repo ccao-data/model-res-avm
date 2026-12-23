@@ -122,17 +122,22 @@ log_transform_enable <- as.logical(
   get(params_obj_name)$model$log_sale_price
 )
 
-# The "mse_cov" objective is only built for logged sale prices. An un-logged
+# The covariance objectives are built for logged sale prices. An un-logged
 # configuration exists in the reference Python implementation (the "div"
 # ratio mode) but is not built into our codebase; if there is interest, see
 # the author's repo or working paper:
-# https://github.com/nicacevedo/soft-vertical-equity-constrained-mass-appraissal
+# nolint start: line_length_linter.
+# https://github.com/nicacevedo/soft-vertical-equity-constrained-mass-appraisal/blob/5089a2f4f10216fdaa877b5d3fedaea8ce664cb2/soft_constrained_models/boosting_models.py#L42
+# nolint end
 if (
-  identical(get(params_obj_name)$model$objective, "mse_cov") &&
+  isTRUE(
+    get(params_obj_name)$model$objective %in% c("mse_cov", "mse_cov_surrogate")
+  ) &&
     !log_transform_enable
 ) {
   stop(
-    "model.objective = 'mse_cov' requires model.log_sale_price = true, ",
+    "model.objective = '", get(params_obj_name)$model$objective,
+    "' requires model.log_sale_price = true, ",
     "since the objective is only built for logged sale prices"
   )
 }
