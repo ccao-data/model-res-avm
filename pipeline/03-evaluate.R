@@ -96,6 +96,8 @@ gen_agg_stats <- function(data, truth, estimate, bldg_sqft,
     prd_no_sop = \(x, y) gte_n(y, 2, prd(x, y, na.rm = TRUE), NA_real_),
     prb_no_sop = \(x, y) gte_n(y, 2, prb(x, y, na.rm = TRUE), NA_real_),
     mki_no_sop = \(x, y) gte_n(y, 2, mki(x, y, na.rm = TRUE), NA_real_),
+    # VEI is undefined for fewer than 20 sales (two groups of 10)
+    vei_no_sop = \(x, y) gte_n(y, 20, vei(x, y, na.rm = TRUE), NA_real_),
     cod = \(x, y) gte_n(y, min_n, cod(x / y, na.rm = TRUE), NA_real_),
     cod_met = \(x, y) gte_n(y, min_n, cod_met(cod(x / y, na.rm = TRUE)), NA),
     prd = \(x, y) gte_n(y, min_n, prd(x, y, na.rm = TRUE), NA_real_),
@@ -103,7 +105,24 @@ gen_agg_stats <- function(data, truth, estimate, bldg_sqft,
     prb = \(x, y) gte_n(y, min_n, prb(x, y, na.rm = TRUE), NA_real_),
     prb_met = \(x, y) gte_n(y, min_n, prb_met(prb(x, y, na.rm = TRUE)), NA),
     mki = \(x, y) gte_n(y, min_n, mki(x, y, na.rm = TRUE), NA_real_),
-    mki_met = \(x, y) gte_n(y, min_n, mki_met(mki(x, y, na.rm = TRUE)), NA)
+    mki_met = \(x, y) gte_n(y, min_n, mki_met(mki(x, y, na.rm = TRUE)), NA),
+    vei = \(x, y) gte_n(y, min_n, vei(x, y, na.rm = TRUE), NA_real_),
+    # Lower and upper bounds of the 90% confidence interval for VEI
+    vei_ci_5 = \(x, y) {
+      gte_n(y, min_n, vei_ci(x, y, na.rm = TRUE)[[1]], NA_real_)
+    },
+    vei_ci_95 = \(x, y) {
+      gte_n(y, min_n, vei_ci(x, y, na.rm = TRUE)[[2]], NA_real_)
+    },
+    # A VEI outside the IAAO range still meets the
+    # standard if its 90% confidence interval overlaps the range
+    vei_met = \(x, y) {
+      gte_n(
+        y, min_n,
+        vei_met(vei(x, y, na.rm = TRUE), ci = vei_ci(x, y, na.rm = TRUE)),
+        NA
+      )
+    }
   )
   ys_fns_list <- list(
     rmse        = rmse_vec,
