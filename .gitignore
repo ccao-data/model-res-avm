@@ -13,6 +13,17 @@ cache/
 # Temporary files created by R markdown
 *.utf8.md
 *.knit.md
+*.rmarkdown
+
+# Quarto
+*.quarto
+/.quarto/
+
+# Ignore scratch documents
+scratch*.*
+
+# Agent instructions (local only)
+AGENTS.md
 
 # Ignore all data files
 *.parquet
@@ -23,11 +34,4 @@ cache/
 *.xlsx
 *.xlsm
 *.html
-*.rmarkdown
-*.quarto
 *.png
-
-# Ignore scratch documents
-scratch*.*
-
-/.quarto/
