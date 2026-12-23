@@ -108,10 +108,10 @@ gen_agg_stats <- function(data, truth, estimate, bldg_sqft,
     mki_met = \(x, y) gte_n(y, min_n, mki_met(mki(x, y, na.rm = TRUE)), NA),
     vei = \(x, y) gte_n(y, min_n, vei(x, y, na.rm = TRUE), NA_real_),
     # Lower and upper bounds of the 90% confidence interval for VEI
-    vei_ci_lower = \(x, y) {
+    vei_ci_5 = \(x, y) {
       gte_n(y, min_n, vei_ci(x, y, na.rm = TRUE)[[1]], NA_real_)
     },
-    vei_ci_upper = \(x, y) {
+    vei_ci_95 = \(x, y) {
       gte_n(y, min_n, vei_ci(x, y, na.rm = TRUE)[[2]], NA_real_)
     },
     # A VEI outside the IAAO range still meets the
