@@ -122,10 +122,20 @@ generate_model_township_stats <- function(df) {
     )
   ))
 
+  caption <- htmltools::tags$caption(
+    style = "caption-side: bottom; text-align: left;",
+    htmltools::tags$small(
+      "* A", htmltools::tags$code("VEI"),
+      "outside the standard range of -10 to 10 is still considered to meet",
+      "the IAAO standard if its 90% confidence interval overlaps that range."
+    )
+  )
+
   df %>%
     select(-any_of("stage")) %>%
     datatable(
       rownames = FALSE,
+      caption = caption,
       filter = "none",
       selection = "none",
       container = headers,
@@ -216,8 +226,6 @@ model_township_stats_assessment_df %>%
 ```
 
 :::
-
-<small>\* A `VEI` outside the standard range of -10 to 10 is still considered to meet the IAAO standard if its 90% confidence interval overlaps that range.</small>
 
 Prior year values (latest stage available for each year) compared to target year sales and estimates.
 The median percent change is comparing the nearest assessed value to the estimated value.
