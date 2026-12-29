@@ -282,12 +282,12 @@
       "RemoteUsername": "ccao-data",
       "RemoteRepo": "assessr",
       "RemoteRef": "master",
-      "RemoteSha": "f1b2cdaa4fd5bc9d1597b9fe9537dc48d34e4a80",
+      "RemoteSha": "8e24ea149a88c5159397bd130c6c7771b1de819c",
       "Requirements": [
         "R",
         "stats"
       ],
-      "Hash": "e533ff8176cf00d0fec973ae645098a4"
+      "Hash": "790f601c6638c1c300265f55dea9bb21"
     },
     "aws.ec2metadata": {
       "Package": "aws.ec2metadata",
