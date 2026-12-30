@@ -64,7 +64,7 @@ assessment:
 # Parameters used to define the input/training data
 input:
   # The min and max year of sales to use for the training data sample
-  min_sale_year: "2023"
+  min_sale_year: "2018"
   max_sale_year: "2026"
 
   # Number of years back to look for count_past_n_years feature
