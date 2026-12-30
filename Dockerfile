@@ -51,6 +51,11 @@ RUN --mount=type=secret,id=github_token,env=GITHUB_PAT \
 RUN --mount=type=secret,id=github_token,env=GITHUB_PAT \
     Rscript -e 'renv::install("sf@1.1-2", type = "source", repos = c(CRAN = "https://cloud.r-project.org"))'
 
+# Install git2r from source because its binary is linked to an incompatible
+# version of libgit2
+RUN --mount=type=secret,id=github_token,env=GITHUB_PAT \
+    Rscript -e 'renv::install("git2r@0.36.2", type = "source", repos = c(CRAN = "https://cloud.r-project.org"))'
+
 # Restore R dependencies from lockfiles
 RUN --mount=type=secret,id=github_token,env=GITHUB_PAT Rscript -e 'renv::restore()'
 RUN --mount=type=secret,id=github_token,env=GITHUB_PAT Rscript -e 'renv::restore(lockfile = "reporting-renv.lock")'
