@@ -556,7 +556,7 @@ make_triad_map <- function(triad_name) {
 
 ```{r _outlier_map_triad_order}
 # Put the triad of the current run first so that its map is the default tab
-outlier_map_triads <- union(run_triad, c("City", "North", "South"))
+outlier_map_triads <- unique(c(run_triad, "City", "North", "South"))
 ```
 
 ::: {.panel-tabset}
